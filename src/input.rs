@@ -1,5 +1,4 @@
 use chrono::{DateTime, Duration, Local, NaiveTime, TimeZone, Timelike, Utc};
-
 use crate::errors;
 
 /// Attempts to parse a datetime string into a `DateTime<Utc>`.
@@ -45,6 +44,8 @@ fn parse_temporal_expression(string: &str) -> Result<DateTime<Utc>, errors::Inva
     if string == "now" {
         return Ok(Utc::now());
     }
+
+    // TODO: add "yesterday at XXX"
 
     // We could do this with regexes, but regexes tend to be slow
     // (even though they're actually fairly fast in Rust) so since

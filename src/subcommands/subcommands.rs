@@ -1,7 +1,7 @@
 use std::error::Error;
 use clap::{Clap, crate_version, crate_description};
 use enum_dispatch::enum_dispatch;
-use super::{Fill, Log, Remove, Start, Summary, Count, GenerateCompletions};
+use super::{Fill, Log, Remove, Start, Summary, /*Calendar,*/ Count, GenerateCompletions};
 
 #[enum_dispatch]
 pub trait Subcommand {
@@ -19,5 +19,6 @@ pub enum Subcommands {
     Remove(Remove),
     Count(Count),
     Summary(Summary),
+    // Calendar(Calendar),
     GenerateCompletions(GenerateCompletions)
 }

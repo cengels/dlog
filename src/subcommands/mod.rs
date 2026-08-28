@@ -5,6 +5,7 @@ use fill::*;
 use remove::*;
 use summary::*;
 use count::*;
+// use calendar::*;
 use generate_completions::*;
 
 mod subcommands;
@@ -14,4 +15,5 @@ mod fill;
 mod remove;
 mod summary;
 mod count;
+// mod calendar;
 mod generate_completions;
