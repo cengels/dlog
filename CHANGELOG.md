@@ -30,6 +30,11 @@ if you wish to upgrade.
 - **Changed**: entries are kept sorted by their start
 - **Added**: subcommand `dlog last`, which lists only the last entry of each
   activity and project, or of each activity, project and tags with `--tags`
+- **Added**: subcommand `dlog update`, which changes a past entry: `dlog update -5
+  <edit>` changes the fifth-to-last entry, where `<edit>` has the syntax of
+  `dlog fill`
+- **Changed**: `dlog remove` takes a negative number (`dlog remove -2` instead of
+  `dlog remove 2`). Zero and positive numbers are errors
 - **Added**: option `--json` for `dlog log`, `dlog last`, `dlog summary`, and
   `dlog count`
 - **Added**: dlog now runs on Windows, where it uses `less` as the pager if it is
@@ -58,6 +63,8 @@ if you wish to upgrade.
 - **Fixed**: redirected output contained color codes, and `NO_COLOR` was ignored
 - **Fixed**: `dlog log --comments` indented only the first line of a comment
 - **Fixed**: `dlog count` printed `1 entries`
+- **Fixed**: `dlog remove` refused to remove the oldest entry, and crashed if the
+  number was larger than the number of entries
 - **Fixed**: very large numbers in times and durations, and an invalid number of
   weeks in a duration, crashed dlog
 - **Fixed**: a local time that is skipped when the clock is set forward was

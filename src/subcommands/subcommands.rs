@@ -1,6 +1,6 @@
 use clap::Parser;
 use enum_dispatch::enum_dispatch;
-use super::{Fill, Last, Log, Remove, Start, Summary, Count, GenerateCompletions};
+use super::{Fill, Last, Log, Remove, Update, Start, Summary, Count, GenerateCompletions};
 use crate::cli_error::CliError;
 
 #[enum_dispatch]
@@ -17,6 +17,7 @@ pub enum Subcommands {
     Last(Last),
     Start(Start),
     Fill(Fill),
+    Update(Update),
     Remove(Remove),
     Count(Count),
     Summary(Summary),

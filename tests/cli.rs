@@ -561,6 +561,170 @@ fn test_remove() {
 }
 
 #[test]
+fn test_remove_by_index() {
+    let lines: Vec<String> = (0..5).map(|i| line(100 - i * 10, 95 - i * 10, &format!(r#""a{}","","","x""#, i))).collect();
+
+    for (index, removed) in &[("-1", 4), ("-2", 3), ("-5", 0)] {
+        let dlog = Dlog::with_lines(&lines);
+        let run = dlog.run_ok(&["remove", "-y", index]);
+        let mut expected = lines.clone();
+        expected.remove(*removed);
+
+        assert!(run.stdout.starts_with(&format!("Removed entry a{} from ", removed)), "{:?}", run);
+        assert_eq!(dlog.content(), expected.concat());
+    }
+
+    let dlog = Dlog::with_lines(&lines);
+
+    for (index, message) in &[
+        ("0", "Use a negative number: dlog remove -1"),
+        ("5", "Use a negative number: dlog remove -5"),
+        ("-6", "No entry with the specified index found."),
+        ("-99999999999999999999", "No entry with the specified index found."),
+        ("last", "\"last\" is not a valid index. Use a negative number: dlog remove -1")
+    ] {
+        let run = dlog.run(&["remove", "-y", index]);
+        assert_eq!((run.code, run.stderr), (Some(2), format!("error: {}\n", message)));
+        assert_eq!(dlog.content(), lines.concat());
+    }
+}
+
+/// Creates three complete entries on 20 Dec 2025, in UTC, and an incomplete one from an hour ago.
+fn entries_to_update() -> Dlog {
+    let time = |day, hour, minute| Utc.ymd(2025, 12, day).and_hms(hour, minute, 0).timestamp();
+
+    Dlog::with_lines(&[
+        format!("{},{},\"breakfast\",\"toast\",\"food\",\"with jam\"\n", time(20, 8, 0), time(20, 8, 30)),
+        format!("{},{},\"coding\",\"dlog\",\"rust,tests\",\"\"\n", time(20, 9, 0), time(20, 12, 0)),
+        format!("{},{},\"reading\",\"\",\"\",\"\"\n", time(20, 22, 0), time(20, 23, 0)),
+        format!("{},0,\"\",\"\",\"\",\"\"\n", (Utc::now() - Duration::hours(1)).timestamp())
+    ])
+}
+
+/// Runs `dlog update` and asserts that only the given line of the entries file changed.
+/// Returns the fields of that line, and what was printed.
+fn assert_updated(args: &[&str], changed: usize) -> (Vec<String>, String) {
+    let dlog = entries_to_update();
+    let before = dlog.content();
+    let mut all_args = vec!["update"];
+    all_args.extend(args);
+    let run = dlog.run_ok(&all_args);
+    let after = dlog.content();
+
+    assert_eq!(before.lines().count(), after.lines().count());
+    for (i, (before, after)) in before.lines().zip(after.lines()).enumerate() {
+        assert!(i == changed || before == after, "{:?} changed line {}", args, i);
+    }
+
+    let mut reader = csv::ReaderBuilder::new().has_headers(false).from_path(dlog.path()).unwrap();
+    let record = reader.records().nth(changed).unwrap().unwrap();
+
+    (record.iter().map(ToOwned::to_owned).collect(), run.stdout)
+}
+
+#[test]
+fn test_update_names_and_tags() {
+    let fields = |args: &[&str], changed| assert_updated(args, changed).0[2..].to_vec();
+
+    assert_eq!(fields(&["-4", "lunch"], 0), ["lunch", "toast", "food", "with jam"]);
+    assert_eq!(fields(&["-4", ":muesli", "+a", "b", "+c"], 0), ["breakfast", "muesli", "a b,c", "with jam"]);
+    assert_eq!(fields(&["-4", "+5"], 0), ["breakfast", "toast", "5", "with jam"]);
+    assert_eq!(fields(&["-4", "-m", ""], 0), ["breakfast", "toast", "food", ""]);
+    assert_eq!(fields(&["-m", "a comment", "-3", "multi", "word"], 1), ["multi word", "dlog", "rust,tests", "a comment"]);
+}
+
+#[test]
+fn test_update_syntax_cases() {
+    for (input, activity, project, tags) in SYNTAX_CASES {
+        for args in &[vec![*input], input.split_whitespace().collect()] {
+            let mut all_args = vec!["-2"];
+            all_args.extend(args);
+            assert_eq!(assert_updated(&all_args, 2).0[2..], [*activity, *project, &tags.join(","), ""], "{:?}", args);
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn test_update_times() {
+    let time = |day, hour, minute| Utc.ymd(2025, 12, day).and_hms(hour, minute, 0).timestamp().to_string();
+    let times = |args: &[&str], changed| assert_updated(args, changed).0[..2].to_vec();
+
+    assert_eq!(times(&["-3", "-f", "8:45"], 1), [time(20, 8, 45), time(20, 12, 0)]);
+    assert_eq!(times(&["-3", "-t", "13:00"], 1), [time(20, 9, 0), time(20, 13, 0)]);
+    // An end before the start is on the next day.
+    assert_eq!(times(&["-2", "-t", "1:30"], 2), [time(20, 22, 0), time(21, 1, 30)]);
+    assert_eq!(times(&["-2", "-f", "21:00", "-t", "20:00"], 2), [time(20, 21, 0), time(21, 20, 0)]);
+    assert_eq!(times(&["-2", "-f", "2025-12-21 10:00", "-t", "11:00"], 2), [time(21, 10, 0), time(21, 11, 0)]);
+    assert_eq!(times(&["-3", "-d", "1 hour"], 1), [time(20, 9, 0), time(20, 10, 0)]);
+    assert_eq!(times(&["-3", "-d", "1 hour", "-t", "11:00"], 1), [time(20, 10, 0), time(20, 11, 0)]);
+    assert_eq!(times(&["-3", "-d", "1 hour", "-f", "10:00"], 1), [time(20, 10, 0), time(20, 11, 0)]);
+}
+
+#[test]
+fn test_update_can_change_the_start_of_the_incomplete_entry() {
+    let (fields, output) = assert_updated(&["-1", "-f", "2 hours ago"], 3);
+
+    assert!((7199..7205).contains(&(Utc::now().timestamp() - fields[0].parse::<i64>().unwrap())), "{:?}", fields);
+    assert_eq!(fields[1], "0");
+    assert!(output.starts_with("Updated incomplete entry started "), "{}", output);
+}
+
+#[test]
+fn test_update_output() {
+    let output = |args: &[&str], changed| assert_updated(args, changed).1;
+
+    let run = output(&["-3", "-d", "2 hours"], 1);
+    assert!(run.starts_with("Updated entry coding:dlog +rust +tests from ") && run.ends_with(" (02h 00m 00s) [-01h 00m 00s].\n"), "{}", run);
+    let run = output(&["-3", "writing"], 1);
+    assert!(run.starts_with("Updated entry writing:dlog +rust +tests from ") && run.ends_with(" (03h 00m 00s) [+00s].\n"), "{}", run);
+}
+
+#[test]
+fn test_update_incomplete_entry() {
+    let (fields, output) = assert_updated(&["-1", "coding"], 3);
+    assert_eq!(fields[1..], ["0", "coding", "", "", ""]);
+    assert!(output.starts_with("Updated incomplete entry started ") && output.ends_with(" [+00s].\n"), "{}", output);
+
+    let (fields, output) = assert_updated(&["-1", "coding", "-t", "10 minutes ago"], 3);
+    assert_ne!(fields[1], "0");
+    assert!(output.starts_with("Updated entry coding from "), "{}", output);
+}
+
+#[test]
+fn test_update_refuses_invalid_input() {
+    let dlog = entries_to_update();
+    let before = dlog.content();
+
+    for (args, code, message) in &[
+        (vec!["5", "coding"], 2, "Use a negative number: dlog update -5"),
+        (vec!["0"], 2, "Use a negative number: dlog update -1"),
+        (vec!["-5", "coding"], 2, "No entry with the specified index found."),
+        (vec!["-1", "coding", "-s", "x"], 2, "--string and --limit can't be used together with an index."),
+        (vec!["-1", "coding", "-l", "3"], 2, "--string and --limit can't be used together with an index."),
+        (vec!["coding", "-d", "1 hour"], 2, "--duration can only be used together with an index."),
+        (vec!["-3", "-f", "8:45", "-t", "9:00", "-d", "15:00"], 2, "Only two of the three arguments duration, from, and to can be used."),
+        (vec!["-3", "+a,b"], 1, "A tag must not contain a comma."),
+        // The incomplete entry has no activity yet.
+        (vec!["-1", "-t", "10 minutes ago"], 1, "The activity must not be empty."),
+        (vec!["-3", "-t", "in 2 hours"], 1, "The end must not be in the future.")
+    ] {
+        let mut all_args = vec!["update"];
+        all_args.extend(args);
+        let run = dlog.run(&all_args);
+
+        assert_eq!((run.code, run.stderr), (Some(*code), format!("error: {}\n", message)), "{:?}", args);
+        assert_eq!(dlog.content(), before);
+    }
+
+    let run = dlog.run(&["update", "-3", "-d", "14 hours"]);
+    assert!(run.code == Some(1) && run.stderr.starts_with("error: Overlaps reading from "), "{:?}", run);
+    assert_eq!(dlog.content(), before);
+
+    assert!(Dlog::new().run(&["update", "-1", "coding"]).stderr.starts_with("error: There are no entries yet."));
+}
+
+#[test]
 fn test_remove_asks_first() {
     let dlog = Dlog::with_last_entry();
     let before = dlog.content();
@@ -613,7 +777,7 @@ fn test_unreadable_file_is_not_changed() {
     let content = dlog.content() + "1600000000,1600000060,\"cut off\",\"\",\"";
     fs::write(dlog.path(), &content).unwrap();
 
-    for args in &[vec!["start"], vec!["fill", "coding"], vec!["fill", "-u"], vec!["remove", "-y"], vec!["log", "-P"], vec!["last", "-P"], vec!["log", "--json"], vec!["summary", "-P"], vec!["count", "-P"]] {
+    for args in &[vec!["start"], vec!["fill", "coding"], vec!["fill", "-u"], vec!["update", "-1", "coding"], vec!["remove", "-y"], vec!["log", "-P"], vec!["last", "-P"], vec!["log", "--json"], vec!["summary", "-P"], vec!["count", "-P"]] {
         let run = dlog.run(args);
 
         assert_eq!(run.code, Some(1), "{:?}", args);
@@ -632,7 +796,7 @@ fn test_broken_entry() {
     ]);
     let before = dlog.content();
 
-    for args in &[vec!["start"], vec!["fill", "coding"], vec!["remove", "-y"], vec!["log", "-P"], vec!["last", "-P"], vec!["log", "--json"], vec!["summary", "-P"], vec!["count", "-P"]] {
+    for args in &[vec!["start"], vec!["fill", "coding"], vec!["remove", "-y"], vec!["update", "-1", "coding"], vec!["log", "-P"], vec!["last", "-P"], vec!["log", "--json"], vec!["summary", "-P"], vec!["count", "-P"]] {
         let run = dlog.run(args);
         let time = |timestamp| in_zone(timestamp, "%Y-%m-%d %H:%M:%S");
 

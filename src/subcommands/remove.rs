@@ -1,28 +1,29 @@
 use std::io::Write;
 use clap::Args;
 use super::Subcommand;
-use crate::{cli_error::CliError, errors::Error, files, format, operations};
+use crate::{cli_error::CliError, errors::Error, files, format, input, operations};
 
 /// Removes a time entry from the list.
 ///
 /// EXAMPLES:
 ///     dlog remove       removes the last time entry
-///     dlog remove 2     removes the second-to-last time entry
+///     dlog remove -2    removes the second-to-last time entry
 #[derive(Args, Debug)]
 #[command(verbatim_doc_comment)]
 pub struct Remove {
     /// Suppresses the confirmation dialog before removal.
     #[arg(short = 'y', long)]
     yes: bool,
-    /// A number where the number of entries - which specifies
-    /// the entry to be removed. Note that this number is
-    /// one-indexed.
-    #[arg(default_value = "1")]
-    which: usize
+    /// The index of the entry to be removed, counted from the end:
+    /// -1 is the last entry, -2 the second-to-last.
+    #[arg(default_value = "-1", allow_negative_numbers = true)]
+    index: String
 }
 
 impl Subcommand for Remove {
     fn run(&self) -> Result<(), CliError> {
+        let index_from_end = input::parse_index(&self.index, "remove")
+            .unwrap_or_else(|| Err(CliError::Usage(format!("\"{}\" is not a valid index. Use a negative number: dlog remove -1", self.index))))?;
         let store = files::store()?;
         let entries = store.read()?;
 
@@ -30,14 +31,9 @@ impl Subcommand for Remove {
             return Err(Error::NoEntry.into());
         }
 
-        let index = entries.len().checked_sub(self.which).filter(|index| *index < entries.len())
-            .ok_or_else(|| CliError::usage("No entry with the specified index found."))?;
+        let index = input::resolve_index(index_from_end, entries.len())?;
         let entry = &entries[index];
-        let entry_string = if entry.is_incomplete() {
-            format!("incomplete entry started {}", format::datetime(&entry.from))
-        } else {
-            format!("entry {}", format::entry(entry))
-        };
+        let entry_string = format::any_entry(entry);
 
         if !self.yes {
             print!("Do you want to remove {}? (y/n) ", entry_string);

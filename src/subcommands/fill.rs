@@ -1,6 +1,5 @@
 use chrono::{DateTime, Duration, Local, NaiveDate, Utc};
 use clap::Args;
-use colored::Colorize;
 use super::Subcommand;
 use crate::{cli_error::CliError, entries::{Entry, EntryCore}, errors::Error, files, format, input::{TimeInput, parse_duration, parse_time}, operations::{self, FillRequest, Filled}};
 
@@ -45,11 +44,7 @@ impl Subcommand for Fill {
 
         if let Some(Filled { entry, previous }) = filled {
             if let Some(previous) = previous {
-                let duration = entry.duration() - previous.duration();
-                // When negative, we don't add a sign because format::duration()
-                // already adds one for us.
-                let sign = if duration.num_seconds().is_negative() { "" } else { "+" };
-                println!("Updated entry {} {}.", format::entry(&entry), format!("[{}{}]", sign, format::duration(&duration, &format::TimePeriod::Days).clear()).bright_magenta());
+                println!("{}", format::updated(&entry, &previous));
             } else {
                 println!("Filled entry {}.", format::entry(&entry));
             }

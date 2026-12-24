@@ -119,6 +119,25 @@ pub fn entry(entry: &Entry) -> String {
     )
 }
 
+/// Formats a complete or incomplete entry for use in a sentence.
+pub fn any_entry(entry: &Entry) -> String {
+    if entry.is_incomplete() {
+        format!("incomplete entry started {}", datetime(&entry.from))
+    } else {
+        format!("entry {}", self::entry(entry))
+    }
+}
+
+/// Formats a sentence that says how an entry was updated, and by how much its duration changed.
+pub fn updated(entry: &Entry, previous: &Entry) -> String {
+    let difference = entry.duration() - previous.duration();
+    // When negative, we don't add a sign because duration() already adds one for us.
+    let sign = if difference.num_seconds().is_negative() { "" } else { "+" };
+    let difference = format!("[{}{}]", sign, duration(&difference, &TimePeriod::Days).clear()).bright_magenta();
+
+    format!("Updated {} {}.", any_entry(entry), difference)
+}
+
 /// The width of the column with activity and project.
 const ACTIVITY_WIDTH: usize = 38;
 /// The width of a duration in brackets, as in "(00h 10m 00s)".

@@ -1,6 +1,6 @@
 use chrono::{DateTime, Datelike, Duration, Local, NaiveDate, NaiveDateTime, NaiveTime, Offset, TimeZone, Timelike, Utc};
 
-use crate::errors;
+use crate::{cli_error::CliError, errors, format::local_date};
 
 /// The largest number of seconds (100,000 years) that a time can be away from now, and that a
 /// duration can last. Sums of times and durations within it never overflow.
@@ -36,6 +36,45 @@ fn from_local(local: NaiveDateTime) -> Result<DateTime<Utc>, errors::InvalidForm
         .filter(|datetime| datetime.with_timezone(&Local).naive_local() == local)
         .min()
         .ok_or_else(|| errors::InvalidFormatError::nonexistent_time(&local.format("%Y-%m-%d %H:%M:%S").to_string()))
+}
+
+/// Gets the new start of an entry. A bare time is on the day on which the entry started before.
+pub fn resolve_start(from: TimeInput, previous: &DateTime<Utc>) -> Result<DateTime<Utc>, errors::InvalidFormatError> {
+    from.on(local_date(previous))
+}
+
+/// Gets the new end of an entry. A bare time is on the day on which the entry starts,
+/// or on the next day if it would be before the start.
+pub fn resolve_end(to: TimeInput, from: &DateTime<Utc>) -> Result<DateTime<Utc>, errors::InvalidFormatError> {
+    let day = local_date(from);
+    let resolved = to.on(day)?;
+
+    if matches!(to, TimeInput::Bare(_)) && resolved < *from { to.on(day + Duration::days(1)) } else { Ok(resolved) }
+}
+
+/// Parses an index that counts from the end: -1 is the last entry. Returns the number
+/// without its sign, or `None` if the word isn't an integer.
+pub fn parse_index(word: &str, command: &str) -> Option<Result<usize, CliError>> {
+    let digits = word.strip_prefix('-').unwrap_or(word);
+
+    if digits.is_empty() || !digits.chars().all(|digit| digit.is_ascii_digit()) {
+        return None;
+    }
+
+    let digits = digits.trim_start_matches('0');
+
+    if digits.is_empty() || !word.starts_with('-') {
+        let example = if digits.is_empty() { "1" } else { digits };
+        return Some(Err(CliError::Usage(format!("Use a negative number: dlog {} -{}", command, example))));
+    }
+
+    // A number that is too large for the type is beyond any list as well.
+    Some(Ok(digits.parse().unwrap_or(usize::MAX)))
+}
+
+/// Converts an index that counts from the end into a position in a list of the given length.
+pub fn resolve_index(index_from_end: usize, length: usize) -> Result<usize, CliError> {
+    length.checked_sub(index_from_end).ok_or_else(|| CliError::usage("No entry with the specified index found."))
 }
 
 /// Attempts to parse a point in time.
@@ -208,6 +247,46 @@ pub fn parse_duration(string: &str) -> Result<Duration, errors::InvalidFormatErr
 #[cfg(test)]
 mod test {
     use super::*;
+
+    #[test]
+    fn test_parse_index() {
+        for (word, expected) in &[("-1", 1), ("-5", 5), ("-007", 7), ("-99999999999999999999999", usize::MAX)] {
+            assert_eq!(parse_index(word, "update").unwrap().unwrap(), *expected, "{}", word);
+        }
+
+        for (word, example) in &[("0", "-1"), ("-0", "-1"), ("5", "-5"), ("99999999999999999999999", "-99999999999999999999999")] {
+            let error = parse_index(word, "update").unwrap().unwrap_err();
+            assert_eq!(error.to_string(), format!("Use a negative number: dlog update {}", example));
+        }
+
+        for word in &["", "-", "+5", "a", "-a", "5a", "-1.5", "--5", "5 6"] {
+            assert!(parse_index(word, "update").is_none(), "{}", word);
+        }
+    }
+
+    #[test]
+    fn test_resolve_index() {
+        assert_eq!(resolve_index(1, 3).unwrap(), 2);
+        assert_eq!(resolve_index(3, 3).unwrap(), 0);
+        assert!(resolve_index(4, 3).is_err());
+        assert!(resolve_index(usize::MAX, 3).is_err());
+    }
+
+    #[test]
+    fn test_resolve_start_and_end() {
+        let bare = |hour, minute| TimeInput::Bare(NaiveTime::from_hms(hour, minute, 0));
+        let start = local(2020, 6, 16, 22, 30, 0);
+
+        assert_eq!(resolve_start(bare(8, 0), &start).unwrap(), local(2020, 6, 16, 8, 0, 0));
+        assert_eq!(resolve_end(bare(23, 0), &start).unwrap(), local(2020, 6, 16, 23, 0, 0));
+        assert_eq!(resolve_end(bare(22, 30), &start).unwrap(), start);
+        assert_eq!(resolve_end(bare(22, 29), &start).unwrap(), local(2020, 6, 17, 22, 29, 0));
+
+        // An exact time is never moved.
+        let exact = local(2020, 6, 16, 8, 0, 0);
+        assert_eq!(resolve_start(TimeInput::Exact(exact), &start).unwrap(), exact);
+        assert_eq!(resolve_end(TimeInput::Exact(exact), &start).unwrap(), exact);
+    }
 
     const UNITS: &[(&str, &str, i64)] = &[
         ("second", "seconds", 1),
