@@ -1,37 +1,36 @@
-use std::error::Error;
 use chrono::{DateTime, Utc};
-use clap::Clap;
+use clap::Args;
 use colored::Colorize;
 use entries::Entry;
 use pager::Pager;
 use super::Subcommand;
-use crate::{entries::{self, EntryCore}, format, input::parse_datetime};
+use crate::{cli_error::CliError, entries::{self, EntryCore}, format, input::parse_datetime};
 
 /// Prints a log of the last n (or all if -l is not specified) entries.
-#[derive(Clap, Debug)]
+#[derive(Args, Debug)]
 pub struct Log {
     /// Only log entries where this string can be found
     /// in its activity, project, tags, or comment.
-    #[clap(short, long)]
+    #[arg(short, long)]
     string: Option<String>,
     /// Only log entries containing this substring in its comment message.
-    #[clap(short = 'm', long)]
+    #[arg(short = 'm', long)]
     message: Option<String>,
     /// Only prints entries after this date-time.
-    #[clap(short = 'f', long, parse(try_from_str = parse_datetime))]
+    #[arg(short = 'f', long, value_parser = parse_datetime)]
     from: Option<DateTime<Utc>>,
     /// Only prints entries before this date-time.
-    #[clap(short = 't', long, parse(try_from_str = parse_datetime))]
+    #[arg(short = 't', long, value_parser = parse_datetime)]
     to: Option<DateTime<Utc>>,
     /// Limits the printed entries to the last n entries.
-    #[clap(short, long, default_value = "0")]
+    #[arg(short, long, default_value = "0")]
     limit: u32,
     /// Shows comments as well. Comments are hidden by default to allow for more
     /// compact formatting.
-    #[clap(short, long)]
+    #[arg(short, long)]
     comments: bool,
     /// Prints the entries without a pager. Note that this may flood your terminal.
-    #[clap(short = 'P', long)]
+    #[arg(short = 'P', long)]
     no_pager: bool,
     /// An activity and optionally project and tags in the format of
     /// `<activity>[:<project>] [+<tag>...]` to filter the entries.
@@ -42,7 +41,7 @@ pub struct Log {
 }
 
 impl Subcommand for Log {
-    fn run(&self) -> Result<(), Box<dyn Error>> {
+    fn run(&self) -> Result<(), CliError> {
         let entries = entries::read_all().unwrap_or_else(|_| Vec::<Entry>::new());
 
         if entries.is_empty() {

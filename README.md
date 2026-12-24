@@ -44,7 +44,7 @@ Feel free to open an issue if you'd like to request a new feature or improvement
 If you have Rust installed, the easiest and recommended way to install dlog is via:
 
 ```bash
-cargo install dlog
+cargo install dlog --locked
 ```
 
 If you don't have Rust installed, you can find Debian binaries for the latest version under the

@@ -1,46 +1,46 @@
-use std::{collections::HashMap, error::Error};
+use std::collections::HashMap;
 use chrono::{DateTime, Duration, Local, TimeZone, Timelike, Utc};
-use clap::Clap;
+use clap::Args;
 use entries::{Entry, EntryCore};
 use pager::Pager;
 use super::Subcommand;
-use crate::{data::{DURATION_WIDTH, FIELD_WIDTH, Statistics}, entries, format, input::parse_datetime};
+use crate::{cli_error::CliError, data::{DURATION_WIDTH, FIELD_WIDTH, Statistics}, entries, format, input::parse_datetime};
 
 /// Counts all entries within a given time frame.
 /// You can specify multiple filters to further narrow down the result.
 /// If no time frame is specified, shows the last thirty days.
-#[derive(Clap, Debug)]
+#[derive(Args, Debug)]
 pub struct Count {
     /// Only count entries where this string can be found
     /// in its activity, project, tags, or comment.
-    #[clap(short, long)]
+    #[arg(short, long)]
     string: Option<String>,
     /// Only count entries containing this substring in its message comment.
-    #[clap(short = 'm', long)]
+    #[arg(short = 'm', long)]
     message: Option<String>,
     /// Only count entries after this date-time.
-    #[clap(short = 'f', long, parse(try_from_str = parse_datetime))]
+    #[arg(short = 'f', long, value_parser = parse_datetime)]
     from: Option<DateTime<Utc>>,
     /// Only count entries before this date-time.
-    #[clap(short = 't', long, parse(try_from_str = parse_datetime))]
+    #[arg(short = 't', long, value_parser = parse_datetime)]
     to: Option<DateTime<Utc>>,
     /// Only count entries from today.
-    #[clap(short = 'd', long, conflicts_with_all = &["to", "from", "week", "year", "all"])]
+    #[arg(short = 'd', long, conflicts_with_all = ["to", "from", "week", "year", "all"])]
     day: bool,
     /// Only count entries from the past seven days.
-    #[clap(short = 'w', long, conflicts_with_all = &["to", "from", "day", "year", "all"])]
+    #[arg(short = 'w', long, conflicts_with_all = ["to", "from", "day", "year", "all"])]
     week: bool,
     /// Only count entries from the past year.
-    #[clap(short = 'y', long, conflicts_with_all = &["to", "from", "day", "week", "all"])]
+    #[arg(short = 'y', long, conflicts_with_all = ["to", "from", "day", "week", "all"])]
     year: bool,
     /// Counts all entries.
-    #[clap(short = 'a', long, conflicts_with_all = &["to", "from", "day", "week", "year"])]
+    #[arg(short = 'a', long, conflicts_with_all = ["to", "from", "day", "week", "year"])]
     all: bool,
     /// Only counts the last n entries.
-    #[clap(short, long, default_value = "0")]
+    #[arg(short, long, default_value = "0")]
     limit: u32,
     /// Prints the entries without a pager. Note that this may flood your terminal.
-    #[clap(short = 'P', long)]
+    #[arg(short = 'P', long)]
     no_pager: bool,
     /// An activity and optionally project and tags in the format of
     /// `<activity>[:<project>] [+<tag>...]` to filter the entries.
@@ -51,7 +51,7 @@ pub struct Count {
 }
 
 impl Subcommand for Count {
-    fn run(&self) -> Result<(), Box<dyn Error>> {
+    fn run(&self) -> Result<(), CliError> {
         let entries = entries::read_all().unwrap_or_else(|_| Vec::<Entry>::new());
 
         if entries.is_empty() {
@@ -60,7 +60,7 @@ impl Subcommand for Count {
         }
 
         if self.to() <= self.from() {
-            return Err(clap::Error::with_description(String::from("The start point must be smaller than the end point."), clap::ErrorKind::InvalidValue).into());
+            return Err(CliError::usage("The start point must be smaller than the end point."));
         }
 
         let statistics = self.collect_statistics(&entries);

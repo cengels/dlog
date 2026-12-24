@@ -7,10 +7,11 @@
     clippy::wildcard_imports,  // necessary for mod.rs files
     clippy::multiple_crate_versions)]  // unfixable as those crates are transitive dependencies
 
-use clap::Clap;
+use clap::Parser;
 use colored::*;
 use subcommands::Subcommand;
 
+mod cli_error;
 mod data;
 mod subcommands;
 mod entries;
@@ -41,13 +42,15 @@ fn main() {
         }
     }));
 
+    let subcommand: subcommands::Subcommands = subcommands::Subcommands::parse();
+
     // Necessary to ensure using the pager still prints color.
     // Probably doesn't work in a Windows shell. Testing required.
+    // Must come after parsing, or clap's messages would be colored even when redirected.
     std::env::set_var("CLICOLOR_FORCE", "1");
-
-    let subcommand: subcommands::Subcommands = subcommands::Subcommands::parse();
 
     if let Err(error) = subcommand.run() {
         eprintln!("{}: {}", "error".red(), error.to_string().trim_start_matches("error: "));
+        std::process::exit(error.exit_code());
     }
 }

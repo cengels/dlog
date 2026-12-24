@@ -15,8 +15,8 @@ exclude = ["test_entries.csv", "src/test.rs"]
 identifier = "com.cengels.dlog"
 
 [dependencies]
-clap = "3.0.0-beta.2"
-clap_generate = "3.0.0-beta.2"
+clap = { version = "4", features = ["derive"] }
+clap_complete = "4"
 enum_dispatch = "0.3.4"
 serde = { version = "1.0", features = ["derive"] }
 csv = "1.1"

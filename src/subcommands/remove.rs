@@ -1,29 +1,29 @@
-use std::{error::Error, io::Write};
-use clap::Clap;
+use std::io::Write;
+use clap::Args;
 use entries::Entry;
 use super::Subcommand;
-use crate::{entries, errors, format};
+use crate::{cli_error::CliError, entries, errors, format};
 
 /// Removes a time entry from the list.
 ///
 /// EXAMPLES:
 ///     dlog remove       removes the last time entry
 ///     dlog remove 2     removes the second-to-last time entry
-#[derive(Clap, Debug)]
-#[clap(verbatim_doc_comment)]
+#[derive(Args, Debug)]
+#[command(verbatim_doc_comment)]
 pub struct Remove {
     /// Suppresses the confirmation dialog before removal.
-    #[clap(short = 'y', long)]
+    #[arg(short = 'y', long)]
     yes: bool,
     /// A number where the number of entries - which specifies
     /// the entry to be removed. Note that this number is
     /// one-indexed.
-    #[clap(default_value = "1")]
+    #[arg(default_value = "1")]
     which: usize
 }
 
 impl Subcommand for Remove {
-    fn run(&self) -> Result<(), Box<dyn Error>> {
+    fn run(&self) -> Result<(), CliError> {
         let mut entries = entries::read_all().unwrap_or_else(|_| Vec::<Entry>::new());
 
         if entries.is_empty() {
@@ -35,7 +35,7 @@ impl Subcommand for Remove {
         let opt_entry = entries.get(index);
 
         if self.which >= len || opt_entry.is_none() {
-            return Err(clap::Error::with_description("No entry with the specified index found.".into(), clap::ErrorKind::InvalidValue).into());
+            return Err(CliError::usage("No entry with the specified index found."));
         }
 
         let entry = opt_entry.unwrap();

@@ -1,32 +1,31 @@
-use std::error::Error;
 use chrono::{DateTime, Duration, Timelike, Utc};
-use clap::Clap;
+use clap::Args;
 use colored::Colorize;
 use entries::Entry;
 use super::Subcommand;
-use crate::{entries::{self, EntryCore}, errors, format, input::parse_datetime, input::parse_duration};
+use crate::{cli_error::CliError, entries::{self, EntryCore}, errors, format, input::parse_datetime, input::parse_duration};
 
 /// Fills the time between the last time entry and now with a new time entry.
-#[derive(Clap, Debug)]
+#[derive(Args, Debug)]
 pub struct Fill {
     /// A date-time, time, or temporal expression when the entry started.
-    #[clap(short = 'f', long, parse(try_from_str = parse_datetime))]
+    #[arg(short = 'f', long, value_parser = parse_datetime)]
     from: Option<DateTime<Utc>>,
     /// A date-time, time, or temporal expression when the entry stopped.
-    #[clap(short = 't', long, parse(try_from_str = parse_datetime))]
+    #[arg(short = 't', long, value_parser = parse_datetime)]
     to: Option<DateTime<Utc>>,
     /// A duration to say how long the entry lasted from start.
-    #[clap(short = 'd', long, parse(try_from_str = parse_duration))]
+    #[arg(short = 'd', long, value_parser = parse_duration)]
     duration: Option<Duration>,
     /// A comment to be added to the entry.
-    #[clap(short = 'm', long)]
+    #[arg(short = 'm', long)]
     message: Option<String>,
     /// Updates the last entry instead of adding a new one.
-    #[clap(short = 'u', long)]
+    #[arg(short = 'u', long)]
     update: bool,
     /// Adds a new entry regardless of whether the entry is identical
     /// to the last one.
-    #[clap(short = 'n', long)]
+    #[arg(short = 'n', long)]
     new: bool,
     /// A mandatory activity optionally followed by a project and tags
     /// in the format of <activity>[:<project>] [+<tag>...].
@@ -37,7 +36,7 @@ pub struct Fill {
 }
 
 impl Subcommand for Fill {
-    fn run(&self) -> Result<(), Box<dyn Error>> {
+    fn run(&self) -> Result<(), CliError> {
         let mut entries = entries::read_all().unwrap_or_else(|_| Vec::<Entry>::new());
         let last: Entry = entries.last().ok_or(errors::NoEntryError)?.clone();
         let new_entry = self.parse_entry(&last)?;
@@ -87,9 +86,9 @@ fn get_canonical_to(from: &DateTime<Utc>, to: &Option<DateTime<Utc>>) -> DateTim
 }
 
 impl Fill {
-    fn parse_entry(&self, last: &Entry) -> Result<Entry, Box<dyn Error>> {
+    fn parse_entry(&self, last: &Entry) -> Result<Entry, CliError> {
         if self.duration.is_some() && self.from.is_some() && self.to.is_some() {
-            return Err(clap::Error::with_description(String::from("Only two of the three arguments duration, from, and to can be used."), clap::ErrorKind::ArgumentConflict).into());
+            return Err(CliError::usage("Only two of the three arguments duration, from, and to can be used."));
         }
 
         let mut entry: Entry = if self.update || !last.complete() { last.clone() } else { Entry::new() };
@@ -106,7 +105,7 @@ impl Fill {
         }
 
         if entry.activity.is_empty() {
-            return Err(clap::Error::with_description(String::from("Please specify at least an activity."), clap::ErrorKind::MissingRequiredArgument).into());
+            return Err(CliError::usage("Please specify at least an activity."));
         }
 
         if let Some(message) = &self.message {

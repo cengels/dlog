@@ -15,6 +15,8 @@ if you wish to upgrade.
 - **Changed**: durations printed by `dlog summary` no longer show the minute
   component if the duration is < 1 minute (e.g. `00m 50s` becomes `50s` but
   `12h 00m 05s` stays as-is)
+- **Changed**: `dlog` now exits with code 2 if the arguments are wrong and with
+  code 1 on any other error (previously, most errors exited with code 0)
 
 ## [0.1.2](https://github.com/cengels/dlog/compare/v0.1.1...v0.1.2) - 2021-04-23
 

@@ -15,7 +15,8 @@ struct Dlog {
 #[derive(Debug)]
 struct Run {
     stdout: String,
-    stderr: String
+    stderr: String,
+    code: Option<i32>
 }
 
 impl Dlog {
@@ -70,7 +71,7 @@ impl Dlog {
     /// Runs dlog and asserts that it didn't print an error.
     fn run_ok(&self, args: &[&str]) -> Run {
         let run = self.run(args);
-        assert!(run.stderr.is_empty(), "{:?}: {:?}", args, run);
+        assert!(run.stderr.is_empty() && run.code == Some(0), "{:?}: {:?}", args, run);
         run
     }
 }
@@ -79,7 +80,8 @@ impl From<Output> for Run {
     fn from(output: Output) -> Self {
         Self {
             stdout: without_colors(&String::from_utf8(output.stdout).unwrap()),
-            stderr: without_colors(&String::from_utf8(output.stderr).unwrap())
+            stderr: without_colors(&String::from_utf8(output.stderr).unwrap()),
+            code: output.status.code()
         }
     }
 }
@@ -486,6 +488,55 @@ fn test_remove_asks_first() {
     assert!(run.stdout.starts_with("Do you want to remove entry shower from "), "{:?}", run);
     assert!(run.stdout.ends_with("(y/n) No entry removed.\n"), "{:?}", run);
     assert_eq!(dlog.content(), before);
+}
+
+#[test]
+fn test_exit_code_of_wrong_arguments() {
+    let dlog = Dlog::with_last_entry();
+    let before = dlog.content();
+
+    for args in &[
+        vec!["fill"],
+        vec!["fill", "coding", "--from", "nonsense"],
+        vec!["fill", "coding", "--unknown"],
+        vec!["fill", "coding", "-f", "30 minutes ago", "-t", "20 minutes ago", "-d", "10 minutes"],
+        vec!["summary", "-f", "1 hour ago", "-t", "2 hours ago"],
+        vec!["count", "-f", "1 hour ago", "-t", "2 hours ago"],
+        vec!["summary", "-d", "-w"],
+        vec!["generate-completions", "cmd"],
+        vec!["unknown"],
+        vec![]
+    ] {
+        let run = dlog.run(args);
+        assert_eq!(run.code, Some(2), "{:?}: {:?}", args, run);
+        assert!(!run.stderr.is_empty());
+    }
+
+    assert_eq!(dlog.content(), before);
+}
+
+#[test]
+fn test_exit_code_of_other_errors() {
+    let dlog = Dlog::new();
+    assert_eq!(dlog.run(&["fill", "coding"]).code, Some(1));
+    assert_eq!(dlog.run(&["remove", "-y"]).code, Some(1));
+
+    dlog.run_ok(&["start"]);
+    assert_eq!(dlog.run(&["start"]).code, Some(1));
+}
+
+#[test]
+fn test_help() {
+    let dlog = Dlog::new();
+    assert!(dlog.run_ok(&["--version"]).stdout.starts_with("dlog "));
+
+    for args in &[vec!["--help"], vec!["-h"], vec!["log", "-h"], vec!["summary", "--help"], vec!["remove", "--help"]] {
+        let output = dlog.command(args).output().unwrap();
+        let stdout = String::from_utf8(output.stdout).unwrap();
+
+        assert!(output.status.success() && stdout.contains("Usage: dlog"), "{:?}: {}", args, stdout);
+        assert!(!stdout.contains('\u{1b}'), "{:?} is colored", args);
+    }
 }
 
 #[test]

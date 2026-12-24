@@ -1,20 +1,19 @@
-use std::error::Error;
-use clap::Clap;
+use clap::Args;
 use entries::Entry;
 use super::Subcommand;
-use crate::{entries, errors, format};
+use crate::{cli_error::CliError, entries, errors, format};
 
 /// Starts a new incomplete time entry. Call dlog fill to stop it.
-#[derive(Clap)]
+#[derive(Args)]
 pub struct Start;
 
 impl Subcommand for Start {
-    fn run(&self) -> Result<(), Box<dyn Error>> {
+    fn run(&self) -> Result<(), CliError> {
         let mut entries = entries::read_all().unwrap_or_else(|_| Vec::<Entry>::new());
 
         if let Some(last) = entries.last() {
             if !last.complete() {
-                return Err(Box::new(errors::IncompleteEntryError))
+                return Err(errors::IncompleteEntryError.into());
             }
         }
 

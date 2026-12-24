@@ -1,27 +1,18 @@
-use std::{error::Error, io};
-use clap::{Clap, IntoApp};
-use clap_generate::{generate, generators::{Bash, Elvish, Fish, PowerShell, Zsh}};
+use std::io;
+use clap::{Args, CommandFactory};
+use clap_complete::{Shell, generate};
 use super::{Subcommand, Subcommands};
+use crate::cli_error::CliError;
 
 /// Generates auto-completions for a given shell.
-#[derive(Clap)]
+#[derive(Args)]
 pub struct GenerateCompletions {
-    #[clap(possible_values = &["bash", "zsh", "fish", "powershell", "elvish"])]
-    shell: String
+    shell: Shell
 }
 
 impl Subcommand for GenerateCompletions {
-    fn run(&self) -> Result<(), Box<dyn Error>> {
-        let mut app = Subcommands::into_app();
-
-        match self.shell.as_str() {
-            "bash" => generate::<Bash, _>(&mut app, "dlog", &mut io::stdout()),
-            "zsh" => generate::<Zsh, _>(&mut app, "dlog", &mut io::stdout()),
-            "fish" => generate::<Fish, _>(&mut app, "dlog", &mut io::stdout()),
-            "powershell" => generate::<PowerShell, _>(&mut app, "dlog", &mut io::stdout()),
-            "elvish" => generate::<Elvish, _>(&mut app, "dlog", &mut io::stdout()),
-            _ => return Err(clap::Error::with_description(String::from("Invalid value."), clap::ErrorKind::InvalidValue).into())
-        }
+    fn run(&self) -> Result<(), CliError> {
+        generate(self.shell, &mut Subcommands::command(), "dlog", &mut io::stdout());
 
         Ok(())
     }

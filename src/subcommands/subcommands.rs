@@ -1,17 +1,17 @@
-use std::error::Error;
-use clap::{Clap, crate_version, crate_description};
+use clap::Parser;
 use enum_dispatch::enum_dispatch;
 use super::{Fill, Log, Remove, Start, Summary, Count, GenerateCompletions};
+use crate::cli_error::CliError;
 
 #[enum_dispatch]
 pub trait Subcommand {
     /// Runs the subcommand with the parsed arguments.
-    fn run(&self) -> Result<(), Box<dyn Error>>;
+    fn run(&self) -> Result<(), CliError>;
 }
 
 #[enum_dispatch(Subcommand)]
-#[derive(Clap)]
-#[clap(version = crate_version!(), about = crate_description!())]
+#[derive(Parser)]
+#[command(version, about)]
 pub enum Subcommands {
     Log(Log),
     Start(Start),
