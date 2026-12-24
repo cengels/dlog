@@ -1,8 +1,7 @@
 use std::io::Write;
 use clap::Args;
-use entries::Entry;
 use super::Subcommand;
-use crate::{cli_error::CliError, entries, errors, format};
+use crate::{cli_error::CliError, errors::Error, files, format, operations};
 
 /// Removes a time entry from the list.
 ///
@@ -24,25 +23,20 @@ pub struct Remove {
 
 impl Subcommand for Remove {
     fn run(&self) -> Result<(), CliError> {
-        let mut entries = entries::read_all().unwrap_or_else(|_| Vec::<Entry>::new());
+        let store = files::store()?;
+        let entries = store.read()?;
 
         if entries.is_empty() {
-            return Err(errors::NoEntryError.into());
+            return Err(Error::NoEntry.into());
         }
 
-        let len = entries.len();
-        let index = entries.len() - self.which;
-        let opt_entry = entries.get(index);
-
-        if self.which >= len || opt_entry.is_none() {
-            return Err(CliError::usage("No entry with the specified index found."));
-        }
-
-        let entry = opt_entry.unwrap();
-        let entry_string = if entry.complete() {
-            format!("entry {}", entry)
-        } else {
+        let index = entries.len().checked_sub(self.which).filter(|index| *index < entries.len())
+            .ok_or_else(|| CliError::usage("No entry with the specified index found."))?;
+        let entry = &entries[index];
+        let entry_string = if entry.is_incomplete() {
             format!("incomplete entry started {}", format::datetime(&entry.from))
+        } else {
+            format!("entry {}", format::entry(entry))
         };
 
         if !self.yes {
@@ -59,9 +53,10 @@ impl Subcommand for Remove {
             }
         }
 
-        entries.remove(index);
-
-        entries::rewrite(&entries)?;
+        store.change(|entries| {
+            operations::check_expected(entries, index, entry)?;
+            operations::remove(entries, index).map(|_| ())
+        })?;
 
         println!("Removed {}", entry_string);
 

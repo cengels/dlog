@@ -11,6 +11,14 @@ keywords = ["cli", "time-tracking", "command-line"]
 categories = ["command-line-utilities"]
 exclude = ["test_entries.csv", "src/test.rs"]
 
+[lib]
+name = "dlog"
+crate-type = ["cdylib", "rlib"]
+
+[[bin]]
+name = "dlog"
+path = "src/main.rs"
+
 [package.metadata.bundle]
 identifier = "com.cengels.dlog"
 

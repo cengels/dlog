@@ -1,9 +1,6 @@
-use std::{convert::Infallible, fmt::Display, str::FromStr};
-use colored::Colorize;
+use std::{convert::Infallible, str::FromStr};
 use serde::Serialize;
 use chrono::{DateTime, Duration, TimeZone, Timelike, Utc, serde::ts_seconds};
-
-use crate::format;
 
 #[derive(Debug)]
 pub struct EntryCore {
@@ -90,22 +87,19 @@ impl Entry {
         }
     }
 
-    /// Returns `true` if this time entry is valid.
-    pub fn valid(&self) -> bool {
-        let now = Utc::now();
-
-        self.from.timestamp() > 0  // from must not be uninitialized
-         && (self.to.timestamp() == 0 || self.to >= self.from)  // to must be uninitialized or greater than from
-         && self.from <= now  // from must be smaller than now
-         && self.to <= now  // to must be smaller than now
+    /// Returns `true` if this time entry has no end yet.
+    pub fn is_incomplete(&self) -> bool {
+        self.to.timestamp() == 0
     }
 
-    /// Returns `true` if this time entry is complete, that is
-    /// if it has both a start and an end point.
-    pub fn complete(&self) -> bool {
-        self.valid()
-         && self.to.timestamp() > 0
-         && !self.activity.is_empty()
+    /// Gets the end of this time entry, which is now if it is incomplete.
+    pub fn end(&self) -> DateTime<Utc> {
+        if self.is_incomplete() { Utc::now() } else { self.to }
+    }
+
+    /// Returns `true` if there is a time that belongs to both entries.
+    pub fn overlaps(&self, other: &Self) -> bool {
+        self.from < other.end() && other.from < self.end()
     }
 
     /// Returns true if the textual contents of the two entries
@@ -129,7 +123,7 @@ impl Entry {
 
     /// Gets the duration of this time entry.
     pub fn duration(&self) -> Duration {
-        if !self.complete() || !self.valid() {
+        if self.is_incomplete() {
             return Duration::zero();
         }
 
@@ -168,70 +162,6 @@ impl Entry {
     
         false
     }
-
-    /// Gets a colorized string representation of this entry
-    /// that can be used as part of a table.
-    pub fn tabular(&self) -> String {
-        let duration = format::duration_full(&self.duration(), &format::TimePeriod::Hours);
-
-        let activity_project = if self.project.is_empty() {
-            self.activity.cyan().to_string()
-        } else {
-            format!("{}:{}", self.activity.cyan(), self.project.bright_red())
-        };
-
-        let tags = if self.tags.is_empty() {
-            String::new()
-        } else {
-            format!("[{}]", self.tags.iter().map(|tag| tag.bright_yellow().to_string()).collect::<Vec<String>>().join(", "))
-        };
-
-        let activity_length = if self.project.is_empty() {
-            // We have to subtract exactly 9 here for the output
-            // to be properly aligned with rows that have empty projects.
-            // There is probably a good reason why, but I don't know what it is.
-            ACTIVITY_LENGTH - 9
-        } else {
-            ACTIVITY_LENGTH
-        };
-
-        format!("{} to {} {} {:>width$}  {}",
-            format::time(&self.from),
-            if self.from.date() == self.to.date() { format::time(&self.to) } else { format::datetime_short(&self.to) },
-            format!("({})", duration),
-            activity_project,
-            tags,
-            width = activity_length
-        )
-    }
-}
-
-const ACTIVITY_LENGTH: usize = 56;
-
-impl Display for Entry {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let duration = format::duration(&self.duration(), &format::TimePeriod::Days);
-
-        let activity_project = if self.project.is_empty() {
-            self.activity.cyan().to_string()
-        } else {
-            format!("{}:{}", self.activity.cyan(), self.project.bright_red())
-        };
-
-        let tags = if self.tags.is_empty() {
-            String::new()
-        } else {
-            format!(" {}", self.tags.iter().map(|tag| (String::from("+") + tag).bright_yellow().to_string()).collect::<Vec<String>>().join(" "))
-        };
-
-        f.write_fmt(format_args!("{}{} from {} to {} {}",
-            activity_project,
-            tags,
-            format::time(&self.from),
-            if self.from.date() == self.to.date() { format::time(&self.to) } else { format::datetime_short(&self.to) },
-            format!("({})", duration)
-        ))
-    }
 }
 
 mod vector_format {
@@ -248,7 +178,7 @@ mod vector_format {
 mod test {
     use proptest::prelude::*;
     use super::*;
-    use crate::{entries::{parse, to_csv}, test};
+    use crate::entries::{parse, to_csv};
 
     #[test]
     fn test_new() {
@@ -259,58 +189,6 @@ mod test {
         assert!(entry.tags.is_empty());
         assert_eq!(entry.from, Utc::now().with_nanosecond(0).unwrap());
         assert_eq!(entry.to, DateTime::parse_from_rfc3339("1970-01-01T00:00:00Z").unwrap());
-    }
-
-    proptest! {
-        #[test]
-        fn test_valid_entry(entry in test::generate_valid_entry()) {
-            prop_assert!(entry.valid());
-        }
-    }
-
-    proptest! {
-        #[test]
-        fn test_complete_entry(entry in test::generate_complete_entry()) {
-            prop_assert!(entry.complete());
-        }
-    }
-
-    #[test]
-    fn test_newly_created_valid() {
-        let entry = Entry::new();
-        assert!(entry.valid() && !entry.complete());
-    }
-
-    #[test]
-    fn test_newly_created_with_activity(){
-        let mut entry = Entry::new();
-        entry.activity = String::from("text");
-        assert!(entry.valid() && !entry.complete());
-    }
-
-    #[test]
-    fn test_unset_from() {
-        let mut entry = Entry::new();
-        entry.from = DateTime::parse_from_rfc3339("1970-01-01T00:00:00Z").unwrap().with_timezone(&Utc);
-        assert!(!entry.valid());
-    }
-
-    #[test]
-    fn test_from_after_to() {
-        let mut entry = Entry::new();
-        entry.activity = String::from("text");
-        entry.from = DateTime::parse_from_rfc3339("2020-06-19T05:55:00Z").unwrap().with_timezone(&Utc);
-        entry.to = DateTime::parse_from_rfc3339("2020-06-18T05:55:00Z").unwrap().with_timezone(&Utc);
-        assert!(!entry.valid());
-    }
-
-    #[test]
-    fn test_future_to() {
-        let mut entry = Entry::new();
-        entry.activity = String::from("text");
-        entry.from = DateTime::parse_from_rfc3339("2020-06-19T05:55:00Z").unwrap().with_timezone(&Utc);
-        entry.to = Utc::now() + Duration::weeks(56);
-        assert!(!entry.valid());
     }
 
     fn generate_entry(from: &str, to: &str) -> Entry {
@@ -451,24 +329,19 @@ mod test {
     }
 
     #[test]
-    fn test_valid_times() {
-        let mut entry = generate_entry("2020-12-12T08:05:00+00:00", "2020-12-12T08:05:00+00:00");
-        assert!(entry.valid() && entry.complete());
+    fn test_overlaps() {
+        let entry = |from, to| Entry { from: Utc.timestamp(from, 0), to: Utc.timestamp(to, 0), ..Entry::new() };
+        let middle = entry(10, 20);
 
-        entry.to = Utc.timestamp(0, 0);
-        assert!(entry.valid() && !entry.complete());
-
-        entry.from = Utc::now() + Duration::hours(1);
-        assert!(!entry.valid() && !entry.complete());
-    }
-
-    #[test]
-    fn test_complete_needs_activity() {
-        let mut entry = generate_entry("2020-12-12T08:05:00+00:00", "2020-12-12T16:02:00+00:00");
-        assert!(entry.complete());
-
-        entry.activity = String::new();
-        assert!(entry.valid() && !entry.complete());
+        for (other, expected) in &[
+            (entry(1, 5), false), (entry(1, 10), false), (entry(20, 30), false), (entry(25, 30), false),
+            (entry(1, 11), true), (entry(19, 30), true), (entry(12, 15), true), (entry(1, 30), true), (entry(10, 20), true),
+            // Incomplete entries last until now.
+            (entry(5, 0), true), (entry(19, 0), true), (entry(20, 0), false)
+        ] {
+            assert_eq!(middle.overlaps(other), *expected, "{:?}", other);
+            assert_eq!(other.overlaps(&middle), *expected, "{:?}", other);
+        }
     }
 
     #[test]
@@ -477,9 +350,6 @@ mod test {
         assert_eq!(entry.duration(), Duration::seconds(86_461));
 
         entry.to = Utc.timestamp(0, 0);
-        assert_eq!(entry.duration(), Duration::zero());
-
-        entry.to = entry.from - Duration::hours(1);
         assert_eq!(entry.duration(), Duration::zero());
     }
 

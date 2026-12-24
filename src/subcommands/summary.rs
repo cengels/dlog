@@ -1,11 +1,10 @@
 use std::collections::HashMap;
 use chrono::{DateTime, Duration, Local, TimeZone, Timelike, Utc};
 use clap::{ArgAction, Args};
-use entries::{Entry, EntryCore};
 use format::TimePeriod;
 use pager::Pager;
 use super::Subcommand;
-use crate::{cli_error::CliError, data::{DURATION_WIDTH, FIELD_WIDTH, Statistics}, entries, format, input::parse_datetime};
+use crate::{cli_error::CliError, data::{DURATION_WIDTH, FIELD_WIDTH, Statistics}, entries::{Entry, EntryCore}, files, format, input::parse_datetime};
 
 /// Finds the total time spent on certain activities or projects within a given time frame.
 /// You can specify multiple filters to further narrow down the result.
@@ -60,7 +59,7 @@ pub struct Summary {
 
 impl Subcommand for Summary {
     fn run(&self) -> Result<(), CliError> {
-        let entries = entries::read_all().unwrap_or_else(|_| Vec::<Entry>::new());
+        let entries = files::store()?.read()?;
 
         if entries.is_empty() {
             println!("No entries yet!");
@@ -135,7 +134,7 @@ impl Summary {
                 break;
             }
 
-            if !entry.complete() || !entry.valid() || to < entry.from || entry.is_filtered(&entry_core, &self.string, &self.message) {
+            if entry.is_incomplete() || to < entry.from || entry.is_filtered(&entry_core, &self.string, &self.message) {
                 continue;
             }
 

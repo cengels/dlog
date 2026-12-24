@@ -8,15 +8,15 @@
     clippy::multiple_crate_versions)]  // unfixable as those crates are transitive dependencies
 
 use clap::Parser;
+use cli_error::CliError;
 use colored::*;
 use subcommands::Subcommand;
+use dlog::{entries, errors, operations, store};
 
 mod cli_error;
 mod data;
 mod subcommands;
-mod entries;
 mod files;
-mod errors;
 mod format;
 mod input;
 
@@ -50,7 +50,19 @@ fn main() {
     std::env::set_var("CLICOLOR_FORCE", "1");
 
     if let Err(error) = subcommand.run() {
-        eprintln!("{}: {}", "error".red(), error.to_string().trim_start_matches("error: "));
+        eprintln!("{}: {}", "error".red(), message(&error).trim_start_matches("error: "));
         std::process::exit(error.exit_code());
     }
+}
+
+/// Gets the message of an error that ended the program. A broken entry has nothing to do with
+/// the command, so the message says why the command failed because of it.
+fn message(error: &CliError) -> String {
+    if let CliError::Other(other) = error {
+        if let Some(errors::Error::Broken(description)) = other.downcast_ref() {
+            return format!("Could not execute dlog {} due to a {}", std::env::args().nth(1).unwrap_or_default(), description);
+        }
+    }
+
+    error.to_string()
 }

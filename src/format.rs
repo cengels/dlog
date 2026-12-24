@@ -1,5 +1,6 @@
 use chrono::{Date, DateTime, Duration, Local, Utc};
 use colored::{ColoredString, Colorize};
+use crate::entries::Entry;
 
 const FORMAT_DATE_TODAY: &str = "%A, %d %B %Y (today)";
 const FORMAT_DATE_YESTERDAY: &str = "%A, %d %B %Y (yesterday)";
@@ -100,6 +101,64 @@ fn base_duration(duration: &Duration, largest_period: &TimePeriod, print_empty: 
 /// Formats the u32 into a count string suffixed with "entries".
 pub fn count(count: &u32) -> ColoredString {
     format!("{} entries", &count).bright_magenta()
+}
+
+/// Formats the entry for use in a sentence.
+pub fn entry(entry: &Entry) -> String {
+    let duration = duration(&entry.duration(), &TimePeriod::Days);
+
+    let tags = if entry.tags.is_empty() {
+        String::new()
+    } else {
+        format!(" {}", entry.tags.iter().map(|tag| (String::from("+") + tag).bright_yellow().to_string()).collect::<Vec<String>>().join(" "))
+    };
+
+    format!("{}{} from {} to {} ({})",
+        activity_project(entry),
+        tags,
+        time(&entry.from),
+        if entry.from.date() == entry.to.date() { time(&entry.to) } else { datetime_short(&entry.to) },
+        duration
+    )
+}
+
+const ACTIVITY_LENGTH: usize = 56;
+
+/// Formats the entry for use as part of a table.
+pub fn entry_row(entry: &Entry) -> String {
+    let duration = duration_full(&entry.duration(), &TimePeriod::Hours);
+
+    let tags = if entry.tags.is_empty() {
+        String::new()
+    } else {
+        format!("[{}]", entry.tags.iter().map(|tag| tag.bright_yellow().to_string()).collect::<Vec<String>>().join(", "))
+    };
+
+    let activity_length = if entry.project.is_empty() {
+        // We have to subtract exactly 9 here for the output
+        // to be properly aligned with rows that have empty projects.
+        // There is probably a good reason why, but I don't know what it is.
+        ACTIVITY_LENGTH - 9
+    } else {
+        ACTIVITY_LENGTH
+    };
+
+    format!("{} to {} ({}) {:>width$}  {}",
+        time(&entry.from),
+        if entry.from.date() == entry.to.date() { time(&entry.to) } else { datetime_short(&entry.to) },
+        duration,
+        activity_project(entry),
+        tags,
+        width = activity_length
+    )
+}
+
+fn activity_project(entry: &Entry) -> String {
+    if entry.project.is_empty() {
+        entry.activity.cyan().to_string()
+    } else {
+        format!("{}:{}", entry.activity.cyan(), entry.project.bright_red())
+    }
 }
 
 #[cfg(test)]

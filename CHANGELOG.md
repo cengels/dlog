@@ -19,8 +19,26 @@ if you wish to upgrade.
   code 1 on any other error (previously, most errors exited with code 0)
 - **Changed**: quotes in the `entries` file are now written as `""`, as in
   standard CSV, instead of `\"`. Existing files stay readable
+- **Changed**: before converting the quotes in an existing file, dlog copies it
+  to `entries.bak`
+- **Changed**: `dlog fill` refuses an entry that overlaps another one, and tags
+  that contain a comma
+- **Changed**: every command fails if the `entries` file contains an entry that
+  makes no sense or overlaps another one, and names the entry
+- **Changed**: entries are kept sorted by their start
+- **Changed**: `dlog fill --from` can create the very first entry
 - **Fixed**: text with quotes, or with a backslash at its end, damaged the
   `entries` file
+- **Fixed**: if two commands changed the entries at the same time, one of the
+  changes could get lost
+- **Fixed**: a change replaced a symbolic link to the `entries` file, and reset
+  the permissions of the file
+- **Fixed**: an unreadable `entries` file was treated as empty, and overwritten
+  by the next change. It is now an error that names the damaged line
+- **Fixed**: `dlog fill -n` left an incomplete entry behind
+- **Fixed**: `dlog fill` started at the end of the wrong entry, and `dlog log`,
+  `dlog summary`, and `dlog count` missed entries, if entries had been added out
+  of order
 
 ## [0.1.2](https://github.com/cengels/dlog/compare/v0.1.1...v0.1.2) - 2021-04-23
 

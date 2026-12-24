@@ -1,28 +1,18 @@
-use std::{collections::HashSet, path::PathBuf};
+use std::collections::HashSet;
 use chrono::{DateTime, TimeZone, Utc};
 
-use super::{ENTRY_FILE, Entry};
-use crate::{errors::Error, files};
+use super::Entry;
+use crate::errors::Error;
 
 /// The number of fields in an entry.
 const FIELD_COUNT: usize = 6;
-
-/// Attempts to read all entries from an automatically located
-/// entries file.
-pub fn read_all() -> Result<Vec<Entry>, Box<dyn std::error::Error>> {
-    let path = files::path(ENTRY_FILE)?;
-    read_all_from(&path)
-}
-
-/// Attempts to read all entries from the specified path.
-pub fn read_all_from(path: &PathBuf) -> Result<Vec<Entry>, Box<dyn std::error::Error>> {
-    Ok(parse(&std::fs::read_to_string(path)?)?.entries)
-}
 
 /// The content of an entries file.
 #[derive(Debug, PartialEq)]
 pub struct ParsedFile {
     pub entries: Vec<Entry>,
+    /// For each entry, the number of the line on which it starts.
+    pub lines: Vec<usize>,
     /// Whether at least one entry could only be read with the quoting of
     /// dlog 0.1, which wrote a quote as `\"` and a backslash as it is.
     pub has_old_quoting: bool
@@ -59,7 +49,16 @@ pub fn parse(text: &str) -> Result<ParsedFile, Error> {
         }
     }
 
+    let mut line = 1;
+    let mut counted = 0;
+    let lines = entries.iter().map(|(position, _, _)| {
+        line += text[counted..*position].matches('\n').count();
+        counted = *position;
+        line
+    }).collect();
+
     Ok(ParsedFile {
+        lines,
         has_old_quoting: entries.iter().any(|(_, _, is_old)| *is_old),
         entries: entries.into_iter().map(|(_, entry, _)| entry).collect()
     })
@@ -226,7 +225,7 @@ mod test {
     use proptest::{collection::vec, prelude::*};
 
     use super::*;
-    use crate::entries::to_csv;
+    use crate::{entries::to_csv, test};
 
     /// Writes entries like dlog 0.1.
     fn to_old_csv(entries: &[Entry]) -> String {
@@ -315,11 +314,12 @@ mod test {
 
             // Each of them alone, and all of them together
             for entries in entries.chunks(1).chain(vec![&entries[..]]) {
-                assert_eq!(parse(&to_csv(entries)).unwrap(), ParsedFile { entries: entries.to_vec(), has_old_quoting: false }, "{:?}", text);
+                let new = parse(&to_csv(entries)).unwrap();
+                assert_eq!((&new.entries[..], new.has_old_quoting), (entries, false), "{:?}", text);
 
                 let old = parse(&to_old_csv(entries)).unwrap_or_else(|e| panic!("{:?}: {}", text, e));
                 let has_quote = entries.iter().any(|entry| to_csv(&[entry.clone()]) != to_old_csv(&[entry.clone()]));
-                assert_eq!(old, ParsedFile { entries: entries.to_vec(), has_old_quoting: has_quote }, "{:?} in the old form", text);
+                assert_eq!((&old.entries[..], old.has_old_quoting), (entries, has_quote), "{:?} in the old form", text);
             }
         }
     }
@@ -334,13 +334,13 @@ mod test {
         #[test]
         fn test_round_trip(entries in vec(generate_entry_with("(?s).*", "[^,]+"), 0..5)) {
             let file = parse(&to_csv(&entries)).unwrap();
-            prop_assert_eq!(file, ParsedFile { entries, has_old_quoting: false });
+            prop_assert_eq!((file.entries, file.has_old_quoting), (entries, false));
         }
 
         #[test]
         fn test_round_trip_separators(entries in vec(generate_entry_with("[a1\",\\\\\r\n]{0,6}", "[a1\"\\\\\r\n]{1,4}"), 0..5)) {
             let file = parse(&to_csv(&entries)).unwrap();
-            prop_assert_eq!(file, ParsedFile { entries, has_old_quoting: false });
+            prop_assert_eq!((file.entries, file.has_old_quoting), (entries, false));
         }
 
         #[test]
@@ -377,7 +377,7 @@ mod test {
 
         assert_eq!(file.entries.len(), 3000);
         assert!(!file.has_old_quoting);
-        assert_eq!(to_csv(&file.entries), text);
+        assert_eq!(to_csv(&test::read_test_entries()), text);
     }
 
     #[test]
@@ -414,6 +414,16 @@ mod test {
     }
 
     #[test]
+    fn test_lines() {
+        let text = "\n1,2,\"a\",\"\",\"\",\"first\nsecond\"\n3,4,\"b\",\"\",\"\",\"a \\\"quote\\\"\"\r\n\r\n\n5,6,\"c\",\"\",\"\",\"\"";
+        let file = parse(text).unwrap();
+        assert_eq!(file.lines, vec![2, 4, 7]);
+        assert_eq!(file.entries.len(), 3);
+        assert_eq!(parse(&format!("\u{feff}{}", text)).unwrap().lines, vec![2, 4, 7]);
+        assert!(parse("").unwrap().lines.is_empty());
+    }
+
+    #[test]
     fn test_unreadable() {
         let good = "1,2,\"a\",\"\",\"\",\"\"\n";
 
@@ -441,25 +451,5 @@ mod test {
     fn test_many_old_quotes_are_parsed_fast() {
         // Without remembering what failed, this would practically never end.
         assert_unreadable(&format!("1,2,\"{}", r#"\","#.repeat(2000)), 1);
-    }
-
-    #[test]
-    fn test_read_missing_file() {
-        assert!(read_all_from(&PathBuf::from("./random_probably_non_existent_path")).is_err());
-    }
-
-    #[test]
-    fn test_read_invalid_utf_8() {
-        let folder = tempfile::tempdir().unwrap();
-        let path = folder.path().join("entries");
-        std::fs::write(&path, b"1,2,\"\xff\",\"\",\"\",\"\"\n").unwrap();
-
-        assert!(read_all_from(&path).is_err());
-    }
-
-    #[test]
-    fn test_read_file() {
-        let result = read_all_from(&PathBuf::from("./test_entries.csv"));
-        assert_eq!(result.unwrap().len(), 3000);
     }
 }

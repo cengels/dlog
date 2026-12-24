@@ -1,10 +1,9 @@
 use chrono::{DateTime, Utc};
 use clap::Args;
 use colored::Colorize;
-use entries::Entry;
 use pager::Pager;
 use super::Subcommand;
-use crate::{cli_error::CliError, entries::{self, EntryCore}, format, input::parse_datetime};
+use crate::{cli_error::CliError, entries::{Entry, EntryCore}, files, format, input::parse_datetime};
 
 /// Prints a log of the last n (or all if -l is not specified) entries.
 #[derive(Args, Debug)]
@@ -42,7 +41,7 @@ pub struct Log {
 
 impl Subcommand for Log {
     fn run(&self) -> Result<(), CliError> {
-        let entries = entries::read_all().unwrap_or_else(|_| Vec::<Entry>::new());
+        let entries = files::store()?.read()?;
 
         if entries.is_empty() {
             println!("No entries yet!");
@@ -63,7 +62,7 @@ impl Subcommand for Log {
                 break;
             }
 
-            if !entry.complete() || !entry.valid() || self.to.filter(|to| *to < entry.from).is_some() || entry.is_filtered(&entry_core, &self.string, &self.message) {
+            if entry.is_incomplete() || self.to.filter(|to| *to < entry.from).is_some() || entry.is_filtered(&entry_core, &self.string, &self.message) {
                 continue;
             }
 
@@ -102,7 +101,7 @@ impl Log {
             println!("{}\n", format::date(first.from.date()));
 
             for entry in entries.iter().rev() {
-                println!("    {}", entry.tabular());
+                println!("    {}", format::entry_row(entry));
 
                 if self.comments && !entry.comment.is_empty() {
                     println!("      {}", entry.comment.bright_cyan());

@@ -1,7 +1,7 @@
+use chrono::Utc;
 use clap::Args;
-use entries::Entry;
 use super::Subcommand;
-use crate::{cli_error::CliError, entries, errors, format};
+use crate::{cli_error::CliError, files, format, operations};
 
 /// Starts a new incomplete time entry. Call dlog fill to stop it.
 #[derive(Args)]
@@ -9,20 +9,10 @@ pub struct Start;
 
 impl Subcommand for Start {
     fn run(&self) -> Result<(), CliError> {
-        let mut entries = entries::read_all().unwrap_or_else(|_| Vec::<Entry>::new());
+        let now = Utc::now();
+        files::store()?.change(|entries| operations::start(entries, now).map(|_| ()))?;
 
-        if let Some(last) = entries.last() {
-            if !last.complete() {
-                return Err(errors::IncompleteEntryError.into());
-            }
-        }
-
-        let new_entry = Entry::new();
-        let from = format::datetime(&new_entry.from);
-
-        entries.push(new_entry);
-
-        entries::rewrite(&entries)?;
+        let from = format::datetime(&now);
 
         if from.contains("at") {
             println!("Started new incomplete time entry {}.", &from);

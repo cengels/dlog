@@ -1,7 +1,7 @@
 //! Runs the built program the way a shell does, always with a temporary `DLOG_PATH`.
 
 use std::{fs, path::PathBuf, process::{Command, Output, Stdio}};
-use chrono::{Duration, Utc};
+use chrono::{Duration, TimeZone, Utc};
 use tempfile::TempDir;
 
 include!("syntax/cases.rs");
@@ -268,7 +268,7 @@ fn test_no_entries() {
     }
 
     for args in &[vec!["fill", "coding"], vec!["remove", "-y"]] {
-        assert!(dlog.run(args).stderr.starts_with("error: No entries found."));
+        assert!(dlog.run(args).stderr.starts_with("error: There are no entries yet."), "{:?}", args);
     }
 
     assert!(!dlog.path().exists());
@@ -311,6 +311,22 @@ fn test_fill_completes_started_entry() {
     assert!(run.stdout.starts_with("Updated entry coding:dlog +rust from "), "{:?}", run);
     assert_eq!(dlog.content().lines().count(), 2);
     assert_eq!(dlog.last()[2..], ["coding", "dlog", "rust", ""]);
+}
+
+/// Changes that were made at the same time by different processes must all be there.
+#[test]
+fn test_parallel_fills() {
+    let dlog = Dlog::with_lines(&[line(10_000, 9_000, r#""first","","","""#)]);
+    let runs: Vec<_> = (0..20).map(|i| {
+        let (from, to) = (format!("{} minutes ago", i * 3 + 3), format!("{} minutes ago", i * 3 + 2));
+        dlog.command(&["fill", &format!("a{}", i), "--from", &from, "--to", &to]).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap()
+    }).collect();
+
+    for run in runs {
+        let run = Run::from(run.wait_with_output().unwrap());
+        assert!(run.code == Some(0) && run.stderr.is_empty(), "{:?}", run);
+    }
+    assert_eq!(dlog.content().lines().count(), 21);
 }
 
 #[test]
@@ -523,6 +539,115 @@ fn test_exit_code_of_other_errors() {
 
     dlog.run_ok(&["start"]);
     assert_eq!(dlog.run(&["start"]).code, Some(1));
+}
+
+#[test]
+fn test_unreadable_file_is_not_changed() {
+    let dlog = Dlog::with_last_entry();
+    let content = dlog.content() + "1600000000,1600000060,\"cut off\",\"\",\"";
+    fs::write(dlog.path(), &content).unwrap();
+
+    for args in &[vec!["start"], vec!["fill", "coding"], vec!["fill", "-u"], vec!["remove", "-y"], vec!["log", "-P"], vec!["summary", "-P"], vec!["count", "-P"]] {
+        let run = dlog.run(args);
+
+        assert_eq!(run.code, Some(1), "{:?}", args);
+        assert_eq!(run.stdout, "");
+        assert_eq!(run.stderr, "error: The entry at line 3 of the entries file can't be read.\n");
+        assert_eq!(dlog.content(), content);
+    }
+}
+
+#[test]
+fn test_broken_entry() {
+    let dlog = Dlog::with_lines(&[
+        String::from("1600000000,1600000060,\"good\",\"\",\"\",\"with a\nline break\"\n"),
+        String::from("1600000100,1600000050,\"coding\",\"dlog\",\"rust\",\"\"\n"),
+        String::from("1600000200,1600000260,\"good\",\"\",\"\",\"\"\n")
+    ]);
+    let before = dlog.content();
+
+    for args in &[vec!["start"], vec!["fill", "coding"], vec!["remove", "-y"], vec!["log", "-P"], vec!["summary", "-P"], vec!["count", "-P"]] {
+        let run = dlog.run(args);
+        let time = |timestamp| Utc.timestamp(timestamp, 0).format("%Y-%m-%d %H:%M:%S");
+
+        assert_eq!((run.code, &*run.stdout), (Some(1), ""), "{:?}", args);
+        assert_eq!(run.stderr, format!(
+            "error: Could not execute dlog {} due to a broken entry at line 3 (coding:dlog +rust from {} to {}): The end must not be before the start. \
+             Please open the entries file at {} manually and fix the entry before continuing.\n",
+            args[0], time(1_600_000_100), time(1_600_000_050), dlog.path().display()
+        ));
+        assert_eq!(dlog.content(), before);
+    }
+
+    for args in &[vec!["--help"], vec!["--version"], vec!["generate-completions", "zsh"]] {
+        dlog.run_ok(args);
+    }
+}
+
+#[test]
+fn test_unsorted_file() {
+    let lines = [
+        line(20, 19, r#""third","","","""#),
+        line(100, 98, r#""first","","","""#),
+        line(60, 56, r#""second","","","""#)
+    ];
+    let dlog = Dlog::with_lines(&lines);
+
+    let log = dlog.run_ok(&["log", "-P", "--from", "70 minutes ago"]).stdout;
+    assert!(log.contains("second") && log.contains("third") && !log.contains("first"), "{}", log);
+    assert_eq!(total(&dlog.run_ok(&["summary", "-P", "-f", "70 minutes ago"]).stdout, "Total time spent:"), "05m 00s");
+    assert_eq!(total(&dlog.run_ok(&["count", "-P", "-f", "70 minutes ago"]).stdout, "Total number of entries:"), "2 entries");
+    assert_eq!(dlog.content(), lines.concat());
+
+    // The next entry starts at the end of the latest one, and the file is sorted.
+    dlog.run_ok(&["fill", "coding", "-d", "1 minute"]);
+    assert!(dlog.content().starts_with(&[&lines[1][..], &lines[2], &lines[0]].concat()));
+    assert_eq!(dlog.last()[0], lines[0].split(',').nth(1).unwrap());
+}
+
+#[test]
+fn test_old_quoting() {
+    let dlog = Dlog::with_lines(&[line(20, 10, r#""coding","","","he said \"hi, there\", ok""#)]);
+    let before = dlog.content();
+
+    assert!(dlog.run_ok(&["log", "-P", "-c"]).stdout.contains("he said \"hi, there\", ok"));
+    assert_eq!(dlog.content(), before);
+
+    dlog.run_ok(&["fill", "reading", "-m", "C:\\dir\\"]);
+    assert_eq!(dlog.last()[5], "C:\\dir\\");
+    assert_eq!(dlog.content().lines().next().unwrap(), before.trim_end().replace("\\\"", "\"\""));
+    assert_eq!(fs::read_to_string(dlog.folder.path().join("entries.bak")).unwrap(), before);
+}
+
+#[test]
+fn test_fill_new_completes_incomplete_entry() {
+    let dlog = Dlog::new();
+    dlog.run_ok(&["start"]);
+    dlog.run_ok(&["fill", "-n", "coding"]);
+
+    assert_eq!(dlog.content().lines().count(), 1);
+    assert_eq!(dlog.last()[2], "coding");
+}
+
+#[test]
+fn test_fill_overlap() {
+    let dlog = Dlog::with_last_entry();
+    let before = dlog.content();
+    let run = dlog.run(&["fill", "coding", "--from", "70 minutes ago"]);
+
+    assert_eq!(run.code, Some(1));
+    // The overlap, and not the hour that the other entry took. Less if a second passes in the test.
+    assert!(run.stderr.starts_with("error: Overlaps shower from ") && (run.stderr.ends_with(" by 00h 10m 00s\n") || run.stderr.contains(" by 00h 09m 5")), "{:?}", run);
+    assert_eq!(dlog.content(), before);
+}
+
+#[test]
+fn test_fill_refuses_tag_with_comma() {
+    let dlog = Dlog::with_last_entry();
+    let before = dlog.content();
+
+    assert!(dlog.run(&["fill", "coding", "+rust,tests"]).stderr.contains("A tag must not contain a comma."));
+    assert_eq!(dlog.content(), before);
 }
 
 #[test]

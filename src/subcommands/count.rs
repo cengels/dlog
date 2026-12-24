@@ -1,10 +1,9 @@
 use std::collections::HashMap;
 use chrono::{DateTime, Duration, Local, TimeZone, Timelike, Utc};
 use clap::Args;
-use entries::{Entry, EntryCore};
 use pager::Pager;
 use super::Subcommand;
-use crate::{cli_error::CliError, data::{DURATION_WIDTH, FIELD_WIDTH, Statistics}, entries, format, input::parse_datetime};
+use crate::{cli_error::CliError, data::{DURATION_WIDTH, FIELD_WIDTH, Statistics}, entries::{Entry, EntryCore}, files, format, input::parse_datetime};
 
 /// Counts all entries within a given time frame.
 /// You can specify multiple filters to further narrow down the result.
@@ -52,7 +51,7 @@ pub struct Count {
 
 impl Subcommand for Count {
     fn run(&self) -> Result<(), CliError> {
-        let entries = entries::read_all().unwrap_or_else(|_| Vec::<Entry>::new());
+        let entries = files::store()?.read()?;
 
         if entries.is_empty() {
             println!("No entries yet!");
@@ -125,7 +124,7 @@ impl Count {
                 break;
             }
 
-            if !entry.complete() || !entry.valid() || to < entry.from || entry.is_filtered(&entry_core, &self.string, &self.message) {
+            if entry.is_incomplete() || to < entry.from || entry.is_filtered(&entry_core, &self.string, &self.message) {
                 continue;
             }
 
