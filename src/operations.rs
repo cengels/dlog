@@ -111,6 +111,11 @@ pub fn fill(entries: &mut Vec<Entry>, request: &FillRequest) -> Result<Filled, E
     let (mut entry, previous) = request.resolve(entries)?;
     entry.to = request.to.unwrap_or_else(|| Utc::now().with_nanosecond(0).unwrap());
 
+    // An end of 0 would make the entry incomplete.
+    if entry.is_incomplete() {
+        return Err(Error::Invalid(String::from("The end must not be before the start.")));
+    }
+
     check_valid(&entry, Utc::now())?;
     let others = if previous.is_some() { &entries[..entries.len() - 1] } else { &entries[..] };
     check_overlaps(&entry, others.iter())?;

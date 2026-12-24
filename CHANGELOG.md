@@ -30,6 +30,8 @@ if you wish to upgrade.
 - **Changed**: entries are kept sorted by their start
 - **Added**: subcommand `dlog last`, which lists only the last entry of each
   activity and project, or of each activity, project and tags with `--tags`
+- **Added**: dlog can be used as a native library by other programs, with a JSON
+  interface
 - **Added**: subcommand `dlog update`, which changes a past entry. Without
   arguments, it opens a list to select an entry and edit it in a form. `dlog
   update -5` opens the form of the fifth-to-last entry, and `dlog update -5

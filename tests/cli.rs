@@ -908,6 +908,17 @@ fn test_fill_overlap() {
 }
 
 #[test]
+fn test_fill_refuses_end_in_1970() {
+    let dlog = Dlog::with_last_entry();
+    let before = dlog.content();
+    // This is 0 in UNIX seconds, which stands for a missing end.
+    let run = dlog.run(&["fill", "coding", "-t", "1970-01-01T00:00:00Z"]);
+
+    assert_eq!((run.code, &*run.stderr), (Some(1), "error: The end must not be before the start.\n"));
+    assert_eq!(dlog.content(), before);
+}
+
+#[test]
 fn test_fill_refuses_tag_with_comma() {
     let dlog = Dlog::with_last_entry();
     let before = dlog.content();
