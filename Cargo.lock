@@ -401,7 +401,6 @@ dependencies = [
  "csv",
  "dirs",
  "enum_dispatch",
- "num-traits",
  "proptest",
  "ratatui",
  "serde",

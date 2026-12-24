@@ -1,4 +1,3 @@
-#![allow(dead_code)]
 #![warn(clippy::all, clippy::pedantic, clippy::nursery, clippy::cargo)]
 #![allow(clippy::module_inception,  // incorrectly barks on declaring mod subcommands in mod.rs
     clippy::struct_excessive_bools,  // necessary due to Clap

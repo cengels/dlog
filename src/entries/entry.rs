@@ -98,16 +98,6 @@ impl Entry {
          && self.comment == other.comment
     }
 
-    /// Returns `true` if the time entry is uninitialized.
-    pub fn null(&self) -> bool {
-        self.from.timestamp() == 0
-         && self.to.timestamp() == 0
-         && self.activity.is_empty()
-         && self.project.is_empty()
-         && self.tags.is_empty()
-         && self.comment.is_empty()
-    }
-
     /// Gets the duration of this time entry.
     pub fn duration(&self) -> Duration {
         if self.is_incomplete() {
@@ -338,26 +328,6 @@ mod test {
 
         entry.to = Utc.timestamp(0, 0);
         assert_eq!(entry.duration(), Duration::zero());
-    }
-
-    #[test]
-    fn test_null() {
-        let null = Entry {
-            from: Utc.timestamp(0, 0),
-            to: Utc.timestamp(0, 0),
-            activity: String::new(),
-            project: String::new(),
-            tags: Vec::new(),
-            comment: String::new()
-        };
-
-        assert!(null.null());
-        assert!(!Entry::new().null());
-        assert!(!Entry { to: Utc.timestamp(1, 0), ..null.clone() }.null());
-        assert!(!Entry { activity: String::from("a"), ..null.clone() }.null());
-        assert!(!Entry { project: String::from("a"), ..null.clone() }.null());
-        assert!(!Entry { tags: vec![String::from("a")], ..null.clone() }.null());
-        assert!(!Entry { comment: String::from("a"), ..null }.null());
     }
 
     #[test]

@@ -33,7 +33,6 @@ csv = "1.1"
 chrono = { version = "0.4", features = ["serde"] }
 dirs = "3.0.1"
 colored = "2.0.0"
-num-traits = "0.2"
 ratatui = { version = "0.30", default-features = false, features = ["crossterm", "layout-cache"] }
 
 [dev-dependencies]
