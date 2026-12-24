@@ -7,6 +7,7 @@ if you wish to upgrade.
 
 ## Upcoming
 
+- **Changed**: dlog is now licensed under the MIT license instead of the GPLv3
 - **Added**: subcommand `dlog count` with the same syntax as `dlog summary` but
   printing total entry counts rather than summed up entry durations
 - **Added**: option `dlog summary -h`/`--hours` that will hide the day component
