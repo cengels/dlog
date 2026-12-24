@@ -1086,6 +1086,22 @@ fn test_last() {
     assert_eq!(dlog.run_ok(&["last", "-P"]).stdout, stdout);
 }
 
+#[test]
+fn test_last_of_each_activity() {
+    let dlog = Dlog::with_lines(&[
+        line(90, 80, r#""coding","dlog","rust","""#),
+        line(70, 60, r#""lunch","","","""#),
+        line(50, 40, r#""coding","ceridian","","""#),
+        line(30, 20, r#""coding","","rust","""#)
+    ]);
+    let count = |args: &[&str]| dlog.run_ok(&[&["last", "-P"], args].concat()).stdout.matches(" to ").count();
+
+    assert_eq!(count(&[]), 4);
+    assert_eq!(count(&["--activity"]), 2);
+    // The project makes no difference, but the tags do.
+    assert_eq!(count(&["--activity", "--tags"]), 3);
+}
+
 #[cfg(unix)]
 #[test]
 fn test_names_are_aligned_after_midnight() {

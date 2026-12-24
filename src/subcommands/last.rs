@@ -11,6 +11,9 @@ use crate::{cli_error::CliError, entries::Entry, files, filter::EntryFilter, for
 pub struct Last {
     #[command(flatten)]
     filter: EntryFilter,
+    /// Only tells entries apart by their activity, not by their project.
+    #[arg(long)]
+    activity: bool,
     /// Also tells entries apart by their tags, regardless of the order of the tags.
     #[arg(long)]
     tags: bool,
@@ -51,7 +54,8 @@ impl Last {
             .filter(|entry| {
                 let mut tags = if self.tags { entry.tags.clone() } else { Vec::new() };
                 tags.sort();
-                kinds.insert((&entry.activity, &entry.project, tags))
+                let project = if self.activity { "" } else { &*entry.project };
+                kinds.insert((&entry.activity, project, tags))
             })
             .collect();
 
@@ -80,7 +84,7 @@ mod test {
 
     fn assert_last(filter: EntryFilter, tags: bool, cores: &[&str], expected: &[usize]) {
         let entries = entries(cores);
-        let last = Last { filter, tags, comments: false, no_pager: false, json: false };
+        let last = Last { filter, activity: false, tags, comments: false, no_pager: false, json: false };
         let expected: Vec<&Entry> = expected.iter().map(|index| &entries[*index]).collect();
 
         assert_eq!(last.select(&entries).unwrap(), expected, "{:?}", last);
@@ -120,7 +124,7 @@ mod test {
     fn test_incomplete() {
         let mut entries = entries(&["a", "a"]);
         entries[1].to = DateTime::UNIX_EPOCH;
-        let last = Last { filter: EntryFilter::default(), tags: false, comments: false, no_pager: false, json: false };
+        let last = Last { filter: EntryFilter::default(), activity: false, tags: false, comments: false, no_pager: false, json: false };
 
         assert_eq!(last.select(&entries).unwrap(), [&entries[0]]);
         assert!(last.select(&[]).unwrap().is_empty());
