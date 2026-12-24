@@ -1,5 +1,6 @@
 pub use subcommands::*;
 use log::*;
+use last::*;
 use start::*;
 use fill::*;
 use remove::*;
@@ -9,6 +10,7 @@ use generate_completions::*;
 
 mod subcommands;
 mod log;
+mod last;
 mod start;
 mod fill;
 mod remove;

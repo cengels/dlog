@@ -1,10 +1,9 @@
-use std::collections::HashMap;
+use std::{collections::HashMap, hash::Hash};
 use chrono::{DateTime, Duration, Local, TimeZone, Timelike, Utc};
 use clap::{ArgAction, Args};
 use format::TimePeriod;
-use pager::Pager;
 use super::Subcommand;
-use crate::{cli_error::CliError, data::{DURATION_WIDTH, FIELD_WIDTH, Statistics}, entries::{Entry, EntryCore}, files, format, input::parse_time_today};
+use crate::{cli_error::CliError, data::{DURATION_WIDTH, FIELD_WIDTH, Statistics}, entries::{Entry, EntryCore}, files, format, input::parse_time_today, json, pager};
 
 /// Finds the total time spent on certain activities or projects within a given time frame.
 /// You can specify multiple filters to further narrow down the result.
@@ -43,6 +42,9 @@ pub struct Summary {
     /// Prints the entries without a pager. Note that this may flood your terminal.
     #[arg(short = 'P', long)]
     no_pager: bool,
+    /// Prints the result as JSON, with durations in seconds.
+    #[arg(long)]
+    json: bool,
     /// Always displays totaled durations in hours, not days.
     #[arg(short = 'h', long)]
     hours: bool,
@@ -61,7 +63,7 @@ impl Subcommand for Summary {
     fn run(&self) -> Result<(), CliError> {
         let entries = files::store()?.read()?;
 
-        if entries.is_empty() {
+        if entries.is_empty() && !self.json {
             println!("No entries yet!");
             return Ok(());
         }
@@ -71,7 +73,12 @@ impl Subcommand for Summary {
         }
 
         let statistics = self.collect_statistics(&entries);
-        self.print_results(&statistics);
+
+        if self.json {
+            pager::print(&json::statistics(&self.from(), &self.to(), &statistics, Duration::num_seconds)?)?;
+        } else {
+            pager::page(&self.format_results(&statistics), self.no_pager)?;
+        }
 
         Ok(())
     }
@@ -79,11 +86,7 @@ impl Subcommand for Summary {
 
 type SummaryStatistics = Statistics<Duration>;
 
-fn add_duration(map: &mut HashMap<String, Duration>, key: String, duration: &Duration) {
-    if key.is_empty() {
-        return;
-    }
-
+fn add_duration<K: Eq + Hash>(map: &mut HashMap<K, Duration>, key: K, duration: &Duration) {
     if let Some(value) = map.get(&key) {
         if let Some(new_duration) = value.checked_add(duration) {
             map.insert(key, new_duration);
@@ -147,12 +150,11 @@ impl Summary {
             add_duration(&mut stats.activities, entry.activity.to_owned(), &duration);
 
             if !entry.project.is_empty() {
-                add_duration(&mut stats.activities_projects, format!("{}:{}", entry.activity, entry.project), &duration);
+                add_duration(&mut stats.activities_projects, (entry.activity.to_owned(), entry.project.to_owned()), &duration);
+                add_duration(&mut stats.projects, entry.project.to_owned(), &duration);
             }
 
-            add_duration(&mut stats.projects, entry.project.to_owned(), &duration);
-
-            for tag in &entry.tags {
+            for tag in entry.tags.iter().filter(|tag| !tag.is_empty()) {
                 add_duration(&mut stats.tags, tag.to_owned(), &duration);
             }
 
@@ -166,17 +168,14 @@ impl Summary {
         stats
     }
 
-    fn print_results(&self, statistics: &SummaryStatistics) {
-        if !self.no_pager {
-            Pager::new().setup();
-        }
-
+    fn format_results(&self, statistics: &SummaryStatistics) -> String {
         let time_period = if self.hours { TimePeriod::Hours } else { TimePeriod::Days };
 
-        println!("Summary of entries between {} and {}:\n", format::datetime(&self.from()), format::datetime(&self.to()));
-        println!("{:w$} {:>dw$}\n", "Total time spent:", format::duration(&statistics.total, &time_period), w = FIELD_WIDTH, dw = DURATION_WIDTH);
-
-        statistics.print(|duration| format::duration(duration, &time_period));
+        format!("Summary of entries between {} and {}:\n\n{:w$} {:>dw$}\n\n{}",
+            format::datetime(&self.from()), format::datetime(&self.to()),
+            "Total time spent:", format::duration(&statistics.total, &time_period),
+            statistics.to_text(|duration| format::duration(duration, &time_period)),
+            w = FIELD_WIDTH, dw = DURATION_WIDTH)
     }
 }
 
@@ -201,6 +200,7 @@ mod test {
             message: None,
             limit: 0,
             no_pager: false,
+            json: false,
             hours: false,
             help: None,
             activity_project_tags: Vec::new()
@@ -216,6 +216,10 @@ mod test {
 
     fn map(arr: &[(&str, i64)]) -> HashMap<String, Duration> {
         arr.iter().map(|(name, number)| (String::from(*name), Duration::seconds(*number))).collect()
+    }
+
+    fn pairs(arr: &[(&str, &str, i64)]) -> HashMap<(String, String), Duration> {
+        arr.iter().map(|(activity, project, number)| ((String::from(*activity), String::from(*project)), Duration::seconds(*number))).collect()
     }
 
     #[test]
@@ -234,7 +238,7 @@ mod test {
         let expected = Statistics {
             total: Duration::seconds(416204),
             activities: map(&[("orci vehicula", 373660), ("erat tortor", 42544)]),
-            activities_projects: map(&[("orci vehicula:cursus urna", 373660), ("erat tortor:ac", 42544)]),
+            activities_projects: pairs(&[("orci vehicula", "cursus urna", 373660), ("erat tortor", "ac", 42544)]),
             projects: map(&[("cursus urna", 373660), ("ac", 42544)]),
             tags: map(&[("in", 373660), ("habitasse", 373660), ("hac", 373660),
                         ("metus", 42544), ("ut", 42544), ("sapien", 42544)])
@@ -248,7 +252,7 @@ mod test {
         let expected = Statistics {
             total: Duration::seconds(373660),
             activities: map(&[("orci vehicula", 373660)]),
-            activities_projects: map(&[("orci vehicula:cursus urna", 373660)]),
+            activities_projects: pairs(&[("orci vehicula", "cursus urna", 373660)]),
             projects: map(&[("cursus urna", 373660)]),
             tags: map(&[("in", 373660), ("habitasse", 373660), ("hac", 373660)])
         };
@@ -264,7 +268,7 @@ mod test {
         let expected = Statistics {
             total: Duration::seconds(42544),
             activities: map(&[("erat tortor", 42544)]),
-            activities_projects: map(&[("erat tortor:ac", 42544)]),
+            activities_projects: pairs(&[("erat tortor", "ac", 42544)]),
             projects: map(&[("ac", 42544)]),
             tags: map(&[("metus", 42544), ("ut", 42544), ("sapien", 42544)])
         };
@@ -303,8 +307,8 @@ mod test {
             assert_eq!(&activity, "mauris");
         }
 
-        for (activity_project, _) in stats.activities_projects {
-            assert!(&activity_project.starts_with("mauris"));
+        for ((activity, _), _) in stats.activities_projects {
+            assert_eq!(&activity, "mauris");
         }
     }
 
@@ -319,7 +323,7 @@ mod test {
         let expected = Statistics {
             total: Duration::seconds(86377),
             activities: map(&[("eu interdum", 86377)]),
-            activities_projects: map(&[("eu interdum:nullam", 86377)]),
+            activities_projects: pairs(&[("eu interdum", "nullam", 86377)]),
             projects: map(&[("nullam", 86377)]),
             tags: HashMap::new()
         };
@@ -339,7 +343,7 @@ mod test {
         let expected = Statistics {
             total: Duration::seconds(19363),
             activities: map(&[("platea", 19363)]),
-            activities_projects: map(&[("platea:amet turpis", 19363)]),
+            activities_projects: pairs(&[("platea", "amet turpis", 19363)]),
             projects: map(&[("amet turpis", 19363)]),
             tags: map(&[("quisque", 19363), ("ut", 19363), ("molestie", 19363), ("lorem", 19363), ("mollis", 19363)])
         };

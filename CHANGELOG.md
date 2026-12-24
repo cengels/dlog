@@ -28,8 +28,17 @@ if you wish to upgrade.
 - **Changed**: `dlog fill` can't have a start of its own (`--from`, or `--to` with
   `--duration`) after `dlog start`
 - **Changed**: entries are kept sorted by their start
+- **Added**: subcommand `dlog last`, which lists only the last entry of each
+  activity and project, or of each activity, project and tags with `--tags`
+- **Added**: option `--json` for `dlog log`, `dlog last`, `dlog summary`, and
+  `dlog count`
+- **Added**: dlog now runs on Windows, where it uses `less` as the pager if it is
+  installed
 - **Added**: times can be given without seconds (`10:30`) and as
   `yesterday at <time>`
+- **Changed**: `dlog log` shows tags as `+rust +tests` instead of `[rust, tests]`,
+  and also lists the incomplete entry
+- **Changed**: equal values in `dlog summary` and `dlog count` are sorted by name
 - **Changed**: `dlog fill --from` can create the very first entry
 - **Changed**: a `+` starts a tag only at the start of a word, so `c++ practice` is
   an activity and `+c++` a tag
@@ -46,6 +55,9 @@ if you wish to upgrade.
   lasted more than a day. Only a time without a date is moved now
 - **Fixed**: `dlog log` listed entries under the date in UTC instead of the local
   date
+- **Fixed**: redirected output contained color codes, and `NO_COLOR` was ignored
+- **Fixed**: `dlog log --comments` indented only the first line of a comment
+- **Fixed**: `dlog count` printed `1 entries`
 - **Fixed**: very large numbers in times and durations, and an invalid number of
   weeks in a duration, crashed dlog
 - **Fixed**: a local time that is skipped when the clock is set forward was

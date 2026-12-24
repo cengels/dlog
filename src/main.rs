@@ -17,8 +17,11 @@ mod cli_error;
 mod data;
 mod subcommands;
 mod files;
+mod filter;
 mod format;
 mod input;
+mod json;
+mod pager;
 
 #[cfg(test)]
 mod test;
@@ -33,21 +36,14 @@ fn main() {
             }
         };
 
-        // The broken pipe error occurs when using the pager crate.
-        // It isn't fixable without implementing a custom pager implementation,
-        // but that's okay because the program is set to end after
-        // the pager executes anyway.
-        if !msg.contains("Broken pipe") {
-            eprintln!("{}: {}", "error".red(), msg.trim_start_matches("error: "));
-        }
+        eprintln!("{}: {}", "error".red(), msg.trim_start_matches("error: "));
     }));
 
     let subcommand: subcommands::Subcommands = subcommands::Subcommands::parse();
 
-    // Necessary to ensure using the pager still prints color.
-    // Probably doesn't work in a Windows shell. Testing required.
-    // Must come after parsing, or clap's messages would be colored even when redirected.
-    std::env::set_var("CLICOLOR_FORCE", "1");
+    // Older Windows consoles only show colors if asked to. If that fails, there is nothing we can do.
+    #[cfg(windows)]
+    let _ = colored::control::set_virtual_terminal(true);
 
     if let Err(error) = subcommand.run() {
         eprintln!("{}: {}", "error".red(), message(&error).trim_start_matches("error: "));

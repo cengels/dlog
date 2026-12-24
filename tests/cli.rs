@@ -1,7 +1,7 @@
 //! Runs the built program the way a shell does, always with a temporary `DLOG_PATH`.
 
 use std::{fs, path::PathBuf, process::{Command, Output, Stdio}};
-use chrono::{Duration, TimeZone, Utc};
+use chrono::{Duration, Local, TimeZone, Utc};
 use tempfile::TempDir;
 
 include!("syntax/cases.rs");
@@ -100,6 +100,14 @@ fn without_colors(string: &str) -> String {
     let first = segments.next().unwrap().to_owned();
 
     segments.fold(first, |acc, segment| acc + segment.splitn(2, 'm').nth(1).unwrap())
+}
+
+/// Formats a point in time in the time zone in which `Dlog::command` runs dlog:
+/// UTC, but the user's own time zone on Windows, which has no variable for it.
+fn in_zone(timestamp: i64, format: &str) -> String {
+    let datetime = Utc.timestamp(timestamp, 0);
+
+    if cfg!(windows) { datetime.with_timezone(&Local).format(format).to_string() } else { datetime.format(format).to_string() }
 }
 
 /// Creates a line of the entries file with times given in minutes before now.
@@ -258,8 +266,12 @@ fn test_count_filters() {
         let mut args = vec!["count", "-P"];
         args.extend(*filter);
 
-        assert_eq!(total(&dlog.run_ok(&args).stdout, "Total number of entries:"), format!("{} entries", expected.count_ones()), "{:?}", filter);
+        assert_eq!(total(&dlog.run_ok(&args).stdout, "Total number of entries:"), entries(expected.count_ones()), "{:?}", filter);
     }
+}
+
+fn entries(count: u32) -> String {
+    if count == 1 { String::from("1 entry") } else { format!("{} entries", count) }
 }
 
 /// Gets the rest of the line that starts with the given label.
@@ -271,7 +283,7 @@ fn total<'a>(stdout: &'a str, label: &str) -> &'a str {
 fn test_no_entries() {
     let dlog = Dlog::new();
 
-    for command in &["log", "summary", "count"] {
+    for command in &["log", "last", "summary", "count"] {
         assert_eq!(dlog.run_ok(&[command, "-P"]).stdout, "No entries yet!\n");
     }
 
@@ -328,7 +340,7 @@ fn test_fill_refuses_start_after_start() {
     let before = dlog.content();
     let expected = format!(
         "error: The last entry was started at {} and is incomplete, so dlog fill can't have its own start. Complete it first, or remove it with dlog remove.\n",
-        Utc.timestamp(from, 0).format("%Y-%m-%d %H:%M:%S")
+        in_zone(from, "%Y-%m-%d %H:%M:%S")
     );
 
     for args in &[
@@ -429,17 +441,35 @@ fn test_log_output() {
     ]);
     let stdout = dlog.run_ok(&["log", "-P"]).stdout;
     let lines: Vec<&str> = stdout.lines().filter(|line| !line.is_empty()).collect();
+    let times = |from, to| format!("    {} to {} ", in_zone(from, "%H:%M:%S"), in_zone(to, "%H:%M:%S"));
 
     // The newest day comes first, but a day's entries are in chronological order.
     assert_eq!(lines.len(), 5, "{}", stdout);
     assert_eq!(lines[0], "Thursday, 4 June 2020");
-    assert!(lines[1].starts_with("    07:45:07 to 07:46:07 (00h 01m 00s)") && lines[1].contains(" reading "), "{}", stdout);
+    assert!(lines[1].starts_with(&(times(1591256707, 1591256767) + "(00h 01m 00s)")) && lines[1].ends_with(" reading"), "{}", stdout);
     assert_eq!(lines[2], "Wednesday, 3 June 2020");
-    assert!(lines[3].starts_with("    07:45:07 to 08:45:07 (01h 00m 00s)") && lines[3].contains(" coding:dlog "), "{}", stdout);
-    assert!(lines[4].starts_with("    08:45:07 to 08:55:07 (00h 10m 00s)") && lines[4].contains(" shower "), "{}", stdout);
+    assert!(lines[3].starts_with(&(times(1591170307, 1591173907) + "(01h 00m 00s)")) && lines[3].ends_with(" coding:dlog"), "{}", stdout);
+    assert!(lines[4].starts_with(&(times(1591173907, 1591174507) + "(00h 10m 00s)")) && lines[4].ends_with(" shower"), "{}", stdout);
 
     assert!(!stdout.contains("a comment"));
     assert!(dlog.run_ok(&["log", "-P", "--comments"]).stdout.contains("\n      a comment\n"));
+}
+
+#[test]
+fn test_log_indents_all_lines_of_a_comment() {
+    let dlog = Dlog::with_lines(&[line(20, 10, "\"coding\",\"\",\"\",\"first\nsecond\"")]);
+
+    assert!(dlog.run_ok(&["log", "-P", "-c"]).stdout.contains("\n      first\n      second\n"));
+}
+
+#[test]
+fn test_redirected_output_has_no_colors() {
+    let dlog = entries_to_filter();
+
+    for args in &[vec!["log", "-c"], vec!["last"], vec!["summary"], vec!["count"], vec!["fill", "coding"], vec!["remove", "-y"], vec!["fill"]] {
+        let output = dlog.command(args).output().unwrap();
+        assert!(!output.stdout.contains(&0x1b) && !output.stderr.contains(&0x1b), "{:?}: {:?}", args, output);
+    }
 }
 
 #[test]
@@ -469,6 +499,11 @@ fn test_summary_output() {
         vec!["rust", "06m 00s"]
     ] {
         assert!(lines.contains(expected), "{:?} in {}", expected, stdout);
+    }
+
+    // All values end in the same column.
+    for line in stdout.lines().filter(|line| line.ends_with("m 00s")) {
+        assert_eq!(line.chars().count(), 81, "{}", line);
     }
 }
 
@@ -511,7 +546,7 @@ fn test_time_frames() {
 
         let mut counted = vec!["count", "-P"];
         counted.extend(args);
-        assert_eq!(total(&dlog.run_ok(&counted).stdout, "Total number of entries:"), format!("{} entries", count));
+        assert_eq!(total(&dlog.run_ok(&counted).stdout, "Total number of entries:"), entries(*count));
     }
 }
 
@@ -578,7 +613,7 @@ fn test_unreadable_file_is_not_changed() {
     let content = dlog.content() + "1600000000,1600000060,\"cut off\",\"\",\"";
     fs::write(dlog.path(), &content).unwrap();
 
-    for args in &[vec!["start"], vec!["fill", "coding"], vec!["fill", "-u"], vec!["remove", "-y"], vec!["log", "-P"], vec!["summary", "-P"], vec!["count", "-P"]] {
+    for args in &[vec!["start"], vec!["fill", "coding"], vec!["fill", "-u"], vec!["remove", "-y"], vec!["log", "-P"], vec!["last", "-P"], vec!["log", "--json"], vec!["summary", "-P"], vec!["count", "-P"]] {
         let run = dlog.run(args);
 
         assert_eq!(run.code, Some(1), "{:?}", args);
@@ -597,9 +632,9 @@ fn test_broken_entry() {
     ]);
     let before = dlog.content();
 
-    for args in &[vec!["start"], vec!["fill", "coding"], vec!["remove", "-y"], vec!["log", "-P"], vec!["summary", "-P"], vec!["count", "-P"]] {
+    for args in &[vec!["start"], vec!["fill", "coding"], vec!["remove", "-y"], vec!["log", "-P"], vec!["last", "-P"], vec!["log", "--json"], vec!["summary", "-P"], vec!["count", "-P"]] {
         let run = dlog.run(args);
-        let time = |timestamp| Utc.timestamp(timestamp, 0).format("%Y-%m-%d %H:%M:%S");
+        let time = |timestamp| in_zone(timestamp, "%Y-%m-%d %H:%M:%S");
 
         assert_eq!((run.code, &*run.stdout), (Some(1), ""), "{:?}", args);
         assert_eq!(run.stderr, format!(
@@ -793,6 +828,157 @@ fn test_times_without_seconds() {
             assert!(stdout.contains("shower"), "{} {:?}: {}", command, filter, stdout);
         }
         assert_eq!(dlog.run(&[command, "-P", "-t", "10:30x"]).code, Some(2));
+    }
+}
+
+#[test]
+fn test_last_filters() {
+    let dlog = entries_to_filter();
+
+    for (filter, expected) in FILTERS {
+        // Every entry is the only one of its kind, except for the two that differ in their tags.
+        let mut args = vec!["last", "-P", "--tags"];
+        args.extend(*filter);
+        let stdout = dlog.run_ok(&args).stdout;
+        let sum: u32 = DURATIONS.iter().filter(|minutes| stdout.contains(&format!("(00h {:0>2}m 00s)", minutes))).sum();
+
+        assert_eq!(sum, *expected, "{:?}: {}", filter, stdout);
+    }
+}
+
+#[test]
+fn test_last() {
+    let dlog = entries_to_filter();
+    let stdout = dlog.run_ok(&["last", "-P"]).stdout;
+
+    assert_eq!(stdout.matches(" to ").count(), 4, "{}", stdout);
+    assert!(!stdout.contains("(00h 01m 00s)"), "{}", stdout);
+    assert!(dlog.run_ok(&["last", "-P", "-c"]).stdout.contains("\n      a comment\n"));
+
+    dlog.run_ok(&["start"]);
+    assert_eq!(dlog.run_ok(&["last", "-P"]).stdout, stdout);
+}
+
+#[test]
+fn test_log_shows_incomplete_entry() {
+    let dlog = Dlog::new();
+    dlog.run_ok(&["start"]);
+    let stdout = dlog.run_ok(&["log", "-P"]).stdout;
+
+    assert!(stdout.ends_with("             incomplete\n\n"), "{:?}", stdout);
+}
+
+#[test]
+fn test_log_shows_tags() {
+    let stdout = entries_to_filter().run_ok(&["log", "-P"]).stdout;
+
+    assert!(stdout.contains(" multi word activity:other +multi word tag +rust\n"), "{}", stdout);
+}
+
+fn json(run: &Run) -> serde_json::Value {
+    assert!(!run.stdout.contains('\u{1b}'));
+    serde_json::from_str(&run.stdout).unwrap()
+}
+
+#[test]
+fn test_json_entries() {
+    let dlog = Dlog::with_lines(&[
+        String::from("1608458400,1608462000,\"shower\",\"\",\"\",\"\"\n"),
+        String::from("1608454800,1608458400,\"a:b\",\"dlog\",\"rust,c++\",\"said \"\"hi\"\"\"\n"),
+        String::from("1608462000,0,\"\",\"\",\"\",\"\"\n")
+    ]);
+    let time = |timestamp| in_zone(timestamp, "%Y-%m-%dT%H:%M:%S%:z");
+    let first = serde_json::json!({
+        "from": time(1608454800), "to": time(1608458400),
+        "activity": "a:b", "project": "dlog", "tags": ["rust", "c++"], "comment": "said \"hi\""
+    });
+    let second = serde_json::json!({
+        "from": time(1608458400), "to": time(1608462000),
+        "activity": "shower", "project": "", "tags": [], "comment": ""
+    });
+    let incomplete = serde_json::json!({
+        "from": time(1608462000), "to": null, "activity": "", "project": "", "tags": [], "comment": ""
+    });
+
+    assert_eq!(json(&dlog.run_ok(&["log", "--json"])), serde_json::json!({ "entries": [first, second, incomplete] }));
+    assert_eq!(json(&dlog.run_ok(&["last", "--json"])), serde_json::json!({ "entries": [first, second] }));
+    assert_eq!(json(&dlog.run_ok(&["log", "--json", "shower"])), serde_json::json!({ "entries": [second] }));
+    assert_eq!(json(&dlog.run_ok(&["log", "--json", "nothing"])), serde_json::json!({ "entries": [] }));
+}
+
+#[cfg(unix)]
+#[test]
+fn test_json_times_are_local() {
+    let dlog = Dlog::with_lines(&[String::from("1608454800,1608458400,\"shower\",\"\",\"\",\"\"\n")]);
+    let run = dlog.run_in_zone("Europe/Berlin", &["log", "--json"]);
+
+    assert_eq!(json(&run)["entries"][0]["from"], "2020-12-20T10:00:00+01:00");
+}
+
+#[test]
+fn test_json_statistics() {
+    let dlog = entries_to_filter();
+    let args = ["-f", "2020-01-01T00:00:00Z", "--json"];
+    let summary = json(&dlog.run_ok(&[&["summary"], &args[..]].concat()));
+
+    assert_eq!(summary["from"], in_zone(1577836800, "%Y-%m-%dT%H:%M:%S%:z"));
+    assert_eq!(summary["total"], 31 * 60);
+    assert_eq!(summary["activities"], serde_json::json!([{ "name": "activity", "value": 24 * 60 }, { "name": "multi word activity", "value": 7 * 60 }]));
+    assert_eq!(summary["activityProjects"], serde_json::json!([
+        { "activity": "activity", "project": "multi word project", "value": 8 * 60 },
+        { "activity": "multi word activity", "project": "other", "value": 4 * 60 },
+        { "activity": "multi word activity", "project": "multi word project", "value": 3 * 60 }
+    ]));
+    assert_eq!(summary["projects"][0], serde_json::json!({ "name": "multi word project", "value": 11 * 60 }));
+    assert_eq!(summary["tags"], serde_json::json!([{ "name": "multi word tag", "value": 13 * 60 }, { "name": "rust", "value": 6 * 60 }]));
+    assert_eq!(summary.as_object().unwrap().len(), 7);
+
+    let count = json(&dlog.run_ok(&[&["count"], &args[..]].concat()));
+    assert_eq!(count["total"], 5);
+    // Equal values are sorted by name.
+    assert_eq!(count["activityProjects"], serde_json::json!([
+        { "activity": "multi word activity", "project": "multi word project", "value": 2 },
+        { "activity": "activity", "project": "multi word project", "value": 1 },
+        { "activity": "multi word activity", "project": "other", "value": 1 }
+    ]));
+}
+
+#[test]
+fn test_json_without_entries() {
+    let dlog = Dlog::new();
+
+    for command in &["log", "last"] {
+        assert_eq!(dlog.run_ok(&[command, "--json"]).stdout, "{\"entries\":[]}\n");
+    }
+    for command in &["summary", "count"] {
+        let value = json(&dlog.run_ok(&[command, "--json"]));
+        assert_eq!(value["total"], 0);
+        assert_eq!(value["activities"], serde_json::json!([]));
+    }
+}
+
+#[test]
+fn test_activity_with_colon() {
+    // The library can store such an activity.
+    let dlog = Dlog::with_lines(&[line(20, 10, r#""a:b","c","","""#)]);
+
+    assert!(dlog.run_ok(&["count", "-P"]).stdout.contains("\na:b:c "));
+    assert_eq!(json(&dlog.run_ok(&["count", "--json"]))["activityProjects"], serde_json::json!([{ "activity": "a:b", "project": "c", "value": 1 }]));
+}
+
+#[cfg(unix)]
+#[test]
+fn test_reader_that_stops_early() {
+    let start = 1_600_000_000;
+    let lines: Vec<String> = (0..5000).map(|i| format!("{},{},\"coding\",\"\",\"\",\"\"\n", start + i, start + i + 1)).collect();
+    let dlog = Dlog::with_lines(&lines);
+
+    for args in &[vec!["log"], vec!["log", "--json"], vec!["generate-completions", "zsh"]] {
+        let mut child = dlog.command(args).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+        drop(child.stdout.take());
+        let run = Run::from(child.wait_with_output().unwrap());
+
+        assert!(run.code == Some(0) && run.stderr.is_empty(), "{:?}: {:?}", args, run);
     }
 }
 

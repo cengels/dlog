@@ -1,8 +1,7 @@
-use std::io;
 use clap::{Args, CommandFactory};
 use clap_complete::{Shell, generate};
 use super::{Subcommand, Subcommands};
-use crate::cli_error::CliError;
+use crate::{cli_error::CliError, pager};
 
 /// Generates auto-completions for a given shell.
 #[derive(Args)]
@@ -12,8 +11,9 @@ pub struct GenerateCompletions {
 
 impl Subcommand for GenerateCompletions {
     fn run(&self) -> Result<(), CliError> {
-        generate(self.shell, &mut Subcommands::command(), "dlog", &mut io::stdout());
+        let mut script = Vec::new();
+        generate(self.shell, &mut Subcommands::command(), "dlog", &mut script);
 
-        Ok(())
+        Ok(pager::print(&String::from_utf8(script)?)?)
     }
 }

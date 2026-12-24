@@ -104,65 +104,133 @@ fn base_duration(duration: &Duration, largest_period: &TimePeriod, print_empty: 
 
 /// Formats the u32 into a count string suffixed with "entries".
 pub fn count(count: &u32) -> ColoredString {
-    format!("{} entries", &count).bright_magenta()
+    format!("{} {}", count, if *count == 1 { "entry" } else { "entries" }).bright_magenta()
 }
 
 /// Formats the entry for use in a sentence.
 pub fn entry(entry: &Entry) -> String {
     let duration = duration(&entry.duration(), &TimePeriod::Days);
 
-    let tags = if entry.tags.is_empty() {
-        String::new()
-    } else {
-        format!(" {}", entry.tags.iter().map(|tag| (String::from("+") + tag).bright_yellow().to_string()).collect::<Vec<String>>().join(" "))
-    };
-
-    format!("{}{} from {} to {} ({})",
-        activity_project(entry),
-        tags,
+    format!("{} from {} to {} ({})",
+        join(&names_and_tags(entry)),
         time(&entry.from),
-        if local_date(&entry.from) == local_date(&entry.to) { time(&entry.to) } else { datetime_short(&entry.to) },
+        end(entry),
         duration
     )
 }
 
-const ACTIVITY_LENGTH: usize = 56;
+/// The width of the column with activity and project.
+const ACTIVITY_WIDTH: usize = 38;
+/// The width of a duration in brackets, as in "(00h 10m 00s)".
+const DURATION_WIDTH: usize = 13;
+/// The width of "00:00:00 to 00:00:00 ".
+const TIMES_WIDTH: usize = 21;
 
-/// Formats the entry for use as part of a table.
-pub fn entry_row(entry: &Entry) -> String {
+/// Formats the entry as a row of a list, as differently colored parts.
+pub fn entry_row(entry: &Entry) -> Vec<ColoredString> {
+    let names = names(entry);
+    let names_width = parts_width(&names);
+    let padding = " ".repeat(1 + ACTIVITY_WIDTH.saturating_sub(names_width));
+    let start = time(&entry.from);
+
+    if entry.is_incomplete() {
+        let gap = " ".repeat(TIMES_WIDTH - start.chars().count());
+        let mut row = vec![start, plain(&gap), "incomplete".bright_magenta()];
+
+        if names_width > 0 || !entry.tags.is_empty() {
+            row.push(plain(&" ".repeat(DURATION_WIDTH - "incomplete".len())));
+            row.push(plain(&padding));
+            row.extend(names_and_tags(entry));
+        }
+
+        return row;
+    }
+
     let duration = duration_full(&entry.duration(), &TimePeriod::Hours);
+    let mut row = vec![start, plain(" to "), end(entry), plain(" ("), duration, plain(")"), plain(&padding)];
+    row.extend(names_and_tags(entry));
 
-    let tags = if entry.tags.is_empty() {
-        String::new()
-    } else {
-        format!("[{}]", entry.tags.iter().map(|tag| tag.bright_yellow().to_string()).collect::<Vec<String>>().join(", "))
-    };
-
-    let activity_length = if entry.project.is_empty() {
-        // We have to subtract exactly 9 here for the output
-        // to be properly aligned with rows that have empty projects.
-        // There is probably a good reason why, but I don't know what it is.
-        ACTIVITY_LENGTH - 9
-    } else {
-        ACTIVITY_LENGTH
-    };
-
-    format!("{} to {} ({}) {:>width$}  {}",
-        time(&entry.from),
-        if local_date(&entry.from) == local_date(&entry.to) { time(&entry.to) } else { datetime_short(&entry.to) },
-        duration,
-        activity_project(entry),
-        tags,
-        width = activity_length
-    )
+    row
 }
 
-fn activity_project(entry: &Entry) -> String {
-    if entry.project.is_empty() {
-        entry.activity.cyan().to_string()
-    } else {
-        format!("{}:{}", entry.activity.cyan(), entry.project.bright_red())
+/// Formats the entries as a list with a heading for each day. The last day comes first,
+/// but the entries of a day keep their order.
+pub fn entry_list(entries: &[&Entry], has_comments: bool) -> String {
+    let mut text = String::new();
+
+    for (day, entries) in by_day(entries) {
+        text += &format!("{}\n\n", date(day));
+
+        for entry in entries {
+            text += &format!("    {}\n", join(&entry_row(entry)));
+
+            if has_comments && !entry.comment.is_empty() {
+                for line in entry.comment.lines() {
+                    text += &format!("      {}\n", line.bright_cyan());
+                }
+            }
+        }
+
+        text += "\n";
     }
+
+    text
+}
+
+/// Groups the entries, which must be sorted by their start, by the date on which they start.
+/// The last day comes first, but the entries of a day keep their order.
+pub fn by_day<'a>(entries: &[&'a Entry]) -> Vec<(NaiveDate, Vec<&'a Entry>)> {
+    let mut days: Vec<(NaiveDate, Vec<&Entry>)> = Vec::new();
+
+    for entry in entries {
+        let day = local_date(&entry.from);
+
+        match days.last_mut() {
+            Some((last, entries)) if *last == day => entries.push(entry),
+            _ => days.push((day, vec![entry]))
+        }
+    }
+
+    days.reverse();
+    days
+}
+
+/// Formats the end of the entry, with the date only if it isn't that of the start.
+fn end(entry: &Entry) -> ColoredString {
+    if local_date(&entry.from) == local_date(&entry.to) { time(&entry.to) } else { datetime_short(&entry.to) }
+}
+
+fn names(entry: &Entry) -> Vec<ColoredString> {
+    if entry.project.is_empty() {
+        vec![entry.activity.cyan()]
+    } else {
+        vec![entry.activity.cyan(), plain(":"), entry.project.bright_red()]
+    }
+}
+
+fn names_and_tags(entry: &Entry) -> Vec<ColoredString> {
+    let mut parts = names(entry);
+
+    for tag in &entry.tags {
+        parts.push(plain(" "));
+        parts.push((String::from("+") + tag).bright_yellow());
+    }
+
+    parts
+}
+
+fn plain(string: &str) -> ColoredString {
+    ColoredString::from(string)
+}
+
+/// Joins differently colored parts to one text.
+pub fn join(parts: &[ColoredString]) -> String {
+    parts.iter().map(ToString::to_string).collect()
+}
+
+/// Gets the number of columns that the parts take together, without the codes for their colors.
+pub fn parts_width(parts: &[ColoredString]) -> usize {
+    parts.iter().map(|part| part.chars().count()).sum()
 }
 
 #[cfg(test)]
@@ -170,17 +238,17 @@ mod test {
     use chrono::TimeZone;
     use super::*;
 
-    fn plain(string: &ColoredString) -> String {
+    fn uncolored(string: &ColoredString) -> String {
         colored::control::set_override(false);
         string.to_string()
     }
 
     fn short(seconds: i64, period: &TimePeriod) -> String {
-        plain(&duration(&Duration::seconds(seconds), period))
+        uncolored(&duration(&Duration::seconds(seconds), period))
     }
 
     fn full(seconds: i64, period: &TimePeriod) -> String {
-        plain(&duration_full(&Duration::seconds(seconds), period))
+        uncolored(&duration_full(&Duration::seconds(seconds), period))
     }
 
     #[test]
@@ -237,21 +305,82 @@ mod test {
 
     #[test]
     fn test_count() {
-        assert_eq!(plain(&count(&0)), "0 entries");
-        assert_eq!(plain(&count(&3000)), "3000 entries");
+        assert_eq!(uncolored(&count(&0)), "0 entries");
+        assert_eq!(uncolored(&count(&1)), "1 entry");
+        assert_eq!(uncolored(&count(&3000)), "3000 entries");
     }
 
     #[test]
     fn test_datetime_unset() {
-        assert_eq!(plain(&datetime(&Utc.timestamp(0, 0))), "the beginning of time");
+        assert_eq!(uncolored(&datetime(&Utc.timestamp(0, 0))), "the beginning of time");
     }
 
     #[test]
     fn test_datetime_is_local() {
         let date = Local.ymd(2020, 6, 3).and_hms(9, 5, 7).with_timezone(&Utc);
 
-        assert_eq!(plain(&time(&date)), "09:05:07");
-        assert_eq!(plain(&datetime_short(&date)), "2020-06-03 09:05:07");
-        assert_eq!(plain(&datetime(&date)), "Wednesday, 03 June 2020 at 09:05:07");
+        assert_eq!(uncolored(&time(&date)), "09:05:07");
+        assert_eq!(uncolored(&datetime_short(&date)), "2020-06-03 09:05:07");
+        assert_eq!(uncolored(&datetime(&date)), "Wednesday, 03 June 2020 at 09:05:07");
+    }
+
+    fn new_entry(from: DateTime<Local>, seconds: i64, core: &str) -> Entry {
+        let core: crate::entries::EntryCore = core.parse().unwrap();
+
+        Entry {
+            from: from.with_timezone(&Utc),
+            to: (from + Duration::seconds(seconds)).with_timezone(&Utc),
+            activity: core.activity,
+            project: core.project,
+            tags: core.tags,
+            ..Entry::new()
+        }
+    }
+
+    fn row(entry: &Entry) -> String {
+        entry_row(entry).iter().map(|part| part.to_string()).collect()
+    }
+
+    #[test]
+    fn test_entry_row() {
+        colored::control::set_override(false);
+        let from = Local.ymd(2020, 6, 3).and_hms(8, 58, 12);
+
+        // As in the approved mockup
+        for (seconds, core, expected) in &[
+            (5608, "work:quarterly planning +meeting +remote", "08:58:12 to 10:31:40 (01h 33m 28s)                work:quarterly planning +meeting +remote"),
+            (5608, "coding:dlog +rust +tests", "08:58:12 to 10:31:40 (01h 33m 28s)                            coding:dlog +rust +tests"),
+            (5608, "lunch", "08:58:12 to 10:31:40 (01h 33m 28s)                                  lunch"),
+            (60_000, "reading:the count of monte cristo", "08:58:12 to 2020-06-04 01:38:12 (16h 40m 00s)      reading:the count of monte cristo"),
+            (5608, "an activity that is much longer than the column +tag", "08:58:12 to 10:31:40 (01h 33m 28s) an activity that is much longer than the column +tag")
+        ] {
+            assert_eq!(row(&new_entry(from, *seconds, core)), *expected);
+        }
+    }
+
+    #[test]
+    fn test_incomplete_entry_row() {
+        colored::control::set_override(false);
+        let from = Local.ymd(2020, 6, 3).and_hms(17, 20, 3);
+        let mut entry = Entry { to: Utc.timestamp(0, 0), ..new_entry(from, 0, "") };
+        assert_eq!(row(&entry), "17:20:03             incomplete");
+
+        entry.activity = String::from("lunch");
+        entry.tags = vec![String::from("tag")];
+        assert_eq!(row(&entry), "17:20:03             incomplete                                     lunch +tag");
+    }
+
+    #[test]
+    fn test_by_day() {
+        let entry = |day, hour| new_entry(Local.ymd(2020, 6, day).and_hms(hour, 0, 0), 60, "a");
+        let entries = [entry(1, 23), entry(2, 0), entry(2, 23), entry(4, 5)];
+        let days = by_day(&entries.iter().collect::<Vec<_>>());
+
+        assert_eq!(days, vec![
+            (NaiveDate::from_ymd(2020, 6, 4), vec![&entries[3]]),
+            (NaiveDate::from_ymd(2020, 6, 2), vec![&entries[1], &entries[2]]),
+            (NaiveDate::from_ymd(2020, 6, 1), vec![&entries[0]])
+        ]);
+        assert!(by_day(&[]).is_empty());
     }
 }
