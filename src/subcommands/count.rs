@@ -3,7 +3,7 @@ use chrono::{DateTime, Duration, Local, TimeZone, Timelike, Utc};
 use clap::Args;
 use pager::Pager;
 use super::Subcommand;
-use crate::{cli_error::CliError, data::{DURATION_WIDTH, FIELD_WIDTH, Statistics}, entries::{Entry, EntryCore}, files, format, input::parse_datetime};
+use crate::{cli_error::CliError, data::{DURATION_WIDTH, FIELD_WIDTH, Statistics}, entries::{Entry, EntryCore}, files, format, input::parse_time_today};
 
 /// Counts all entries within a given time frame.
 /// You can specify multiple filters to further narrow down the result.
@@ -18,10 +18,10 @@ pub struct Count {
     #[arg(short = 'm', long)]
     message: Option<String>,
     /// Only count entries after this date-time.
-    #[arg(short = 'f', long, value_parser = parse_datetime)]
+    #[arg(short = 'f', long, value_parser = parse_time_today)]
     from: Option<DateTime<Utc>>,
     /// Only count entries before this date-time.
-    #[arg(short = 't', long, value_parser = parse_datetime)]
+    #[arg(short = 't', long, value_parser = parse_time_today)]
     to: Option<DateTime<Utc>>,
     /// Only count entries from today.
     #[arg(short = 'd', long, conflicts_with_all = ["to", "from", "week", "year", "all"])]

@@ -41,6 +41,14 @@ impl InvalidFormatError {
         }
     }
 
+    pub fn nonexistent_time(expression: &str) -> Self {
+        Self {
+            expression: expression.to_owned(),
+            message: String::from("This time doesn't exist, because the clock was set forward."),
+            partial_match: true
+        }
+    }
+
     pub fn temporal_expression(expression: &str) -> Self {
         Self {
             expression: expression.to_owned(),
@@ -52,11 +60,12 @@ impl InvalidFormatError {
     pub fn datetime(expression: &str) -> Self {
         Self {
             expression: expression.to_owned(),
-            message: format!("Valid formats include:\n{:>w$} ({})\n{:>w$} ({})\n{:>w$} ({})\n{:>w$} ({})\n{:>w$}\n{:>w$}",
+            message: format!("Valid formats include:\n{:>w$} ({})\n{:>w$} ({})\n{:>w$} ({})\n{:>w$} ({})\n{:>w$}\n{:>w$}\n{:>w$}",
                 "Thu, 16 Jul 2020 16:05:32 +0100", "RFC 2822",
                 "2020-06-16T16:05:32+01:00", "RFC 3339 / ISO 8601",
-                "16:05:32", "recommended time format",
-                "2020-06-16 16:05:32", "recommended date format",
+                "16:05[:32]", "recommended time format",
+                "2020-06-16 16:05[:32]", "recommended date format",
+                "yesterday at 16:05[:32]",
                 "2 weeks ago",
                 "in 8 hours",
                 w = MAX_FORMAT_WIDTH

@@ -1,4 +1,4 @@
-use chrono::{Date, DateTime, Duration, Local, Utc};
+use chrono::{DateTime, Duration, Local, NaiveDate, Utc};
 use colored::{ColoredString, Colorize};
 use crate::entries::Entry;
 
@@ -19,9 +19,13 @@ pub fn datetime_short(date: &DateTime<Utc>) -> ColoredString {
     date.with_timezone(&Local).format(FORMAT_DATETIME_SHORT).to_string().magenta()
 }
 
-pub fn date(date: Date<Utc>) -> ColoredString {
-    let today = Local::today();
-    let date = date.with_timezone(&Local);
+/// Gets the date in the user's time zone.
+pub fn local_date(datetime: &DateTime<Utc>) -> NaiveDate {
+    datetime.with_timezone(&Local).date().naive_local()
+}
+
+pub fn date(date: NaiveDate) -> ColoredString {
+    let today = Local::today().naive_local();
 
     let delayed_format = if date == today {
         date.format(FORMAT_DATE_TODAY)
@@ -39,7 +43,7 @@ pub fn datetime(datetime: &DateTime<Utc>) -> ColoredString {
         return "the beginning of time".magenta();
     }
 
-    let today = Utc::today();
+    let today = Local::today();
     let datetime = datetime.with_timezone(&Local);
 
     let delayed_format = if datetime.date() == today {
@@ -117,7 +121,7 @@ pub fn entry(entry: &Entry) -> String {
         activity_project(entry),
         tags,
         time(&entry.from),
-        if entry.from.date() == entry.to.date() { time(&entry.to) } else { datetime_short(&entry.to) },
+        if local_date(&entry.from) == local_date(&entry.to) { time(&entry.to) } else { datetime_short(&entry.to) },
         duration
     )
 }
@@ -145,7 +149,7 @@ pub fn entry_row(entry: &Entry) -> String {
 
     format!("{} to {} ({}) {:>width$}  {}",
         time(&entry.from),
-        if entry.from.date() == entry.to.date() { time(&entry.to) } else { datetime_short(&entry.to) },
+        if local_date(&entry.from) == local_date(&entry.to) { time(&entry.to) } else { datetime_short(&entry.to) },
         duration,
         activity_project(entry),
         tags,

@@ -37,6 +37,12 @@ impl FillRequest {
     /// The end is not set yet.
     fn resolve(&self, entries: &[Entry]) -> Result<(Entry, Option<Entry>), Error> {
         let last = entries.last();
+
+        // An incomplete entry exists to say when the next entry starts.
+        if let Some(last) = last.filter(|last| last.is_incomplete() && self.from.is_some()) {
+            return Err(Error::IncompleteStart(last.from));
+        }
+
         let is_update = self.is_update || last.map_or(false, Entry::is_incomplete);
         let mut entry = match last {
             Some(last) if is_update => last.clone(),
@@ -98,8 +104,9 @@ pub fn start(entries: &mut Vec<Entry>, now: DateTime<Utc>) -> Result<Entry, Erro
 
 /// Fills the time from the end of the last entry until now, or the given times.
 ///
-/// An incomplete last entry is completed. If the content is identical to that of the last
-/// entry and no start is given, the last entry is extended, unless `is_new` is set.
+/// An incomplete last entry is completed, and no start can be given then. If the content is
+/// identical to that of the last entry and no start is given, the last entry is extended,
+/// unless `is_new` is set.
 pub fn fill(entries: &mut Vec<Entry>, request: &FillRequest) -> Result<Filled, Error> {
     let (mut entry, previous) = request.resolve(entries)?;
     entry.to = request.to.unwrap_or_else(|| Utc::now().with_nanosecond(0).unwrap());
@@ -350,6 +357,19 @@ mod test {
             assert_eq!(filled.entry.from, entries[1].from);
             assert_eq!(entries.len(), 2);
             assert!(!entries[1].is_incomplete());
+        }
+    }
+
+    #[test]
+    fn test_fill_refuses_start_after_incomplete_entry() {
+        for (from, is_update) in &[(15, false), (15, true), (10, false), (30, false)] {
+            let mut entries = vec![entry(60, 50, "a"), incomplete(15)];
+            let before = entries.clone();
+            let request = FillRequest { from: Some(ago(*from)), is_update: *is_update, ..request("b") };
+
+            assert!(matches!(request.start(&entries), Err(Error::IncompleteStart(start)) if start == before[1].from));
+            assert!(matches!(fill(&mut entries, &request), Err(Error::IncompleteStart(_))));
+            assert_eq!(entries, before);
         }
     }
 

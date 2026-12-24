@@ -1,26 +1,94 @@
-use chrono::{DateTime, Duration, Local, NaiveTime, TimeZone, Timelike, Utc};
+use chrono::{DateTime, Datelike, Duration, Local, NaiveDate, NaiveDateTime, NaiveTime, Offset, TimeZone, Timelike, Utc};
 
 use crate::errors;
 
-/// Attempts to parse a datetime string into a `DateTime<Utc>`.
-pub fn parse_datetime(string: &str) -> Result<DateTime<Utc>, errors::InvalidFormatError> {
+/// The largest number of seconds (100,000 years) that a time can be away from now, and that a
+/// duration can last. Sums of times and durations within it never overflow.
+const MAX_SECONDS: i64 = 100_000 * 31_536_000;
+
+/// A point in time as given by the user.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum TimeInput {
+    /// Only a time, without saying on which day.
+    Bare(NaiveTime),
+    Exact(DateTime<Utc>)
+}
+
+impl TimeInput {
+    /// Gets the point in time, which is on the given local date if it is a bare time.
+    pub fn on(self, date: NaiveDate) -> Result<DateTime<Utc>, errors::InvalidFormatError> {
+        match self {
+            Self::Bare(time) => from_local(date.and_time(time)),
+            Self::Exact(datetime) => Ok(datetime)
+        }
+    }
+}
+
+/// Converts a local time. If it exists twice because the clock was set back, uses the earlier one.
+fn from_local(local: NaiveDateTime) -> Result<DateTime<Utc>, errors::InvalidFormatError> {
+    // chrono doesn't reliably say whether a local time exists, so we try the offsets
+    // from before and after a possible change of the clock.
+    let as_utc = Utc.from_utc_datetime(&local);
+
+    [-1, 1].iter()
+        .map(|days| (as_utc + Duration::days(*days)).with_timezone(&Local).offset().fix().local_minus_utc())
+        .map(|offset| as_utc - Duration::seconds(i64::from(offset)))
+        .filter(|datetime| datetime.with_timezone(&Local).naive_local() == local)
+        .min()
+        .ok_or_else(|| errors::InvalidFormatError::nonexistent_time(&local.format("%Y-%m-%d %H:%M:%S").to_string()))
+}
+
+/// Attempts to parse a point in time.
+pub fn parse_time(string: &str) -> Result<TimeInput, errors::InvalidFormatError> {
     let trimmed = string.trim().replace("  ", " ");
 
-    DateTime::parse_from_rfc2822(&trimmed)
+    if let Some(time) = parse_naive_time(&trimmed) {
+        return Ok(TimeInput::Bare(time));
+    }
+
+    if let Some(time) = trimmed.strip_prefix("yesterday at ").and_then(parse_naive_time) {
+        return from_local((Local::today().naive_local() - Duration::days(1)).and_time(time)).map(TimeInput::Exact);
+    }
+
+    let with_offset = DateTime::parse_from_rfc2822(&trimmed)
         .or_else(|_| DateTime::parse_from_rfc3339(&trimmed))
         .ok()
-        .and_then(|x| { x.with_nanosecond(0) })
-        .map(|x| { x.with_timezone(&Local) })
-        .or_else(|| Local.datetime_from_str(&trimmed, "%Y-%m-%d %H:%M:%S").ok())
-        .or_else(|| NaiveTime::parse_from_str(&trimmed, "%H:%M:%S").ok().and_then(|x| { Local::today().and_time(x) }))
-        .map(|x| { x.with_timezone(&Utc)})
-        .ok_or(())
-        .or_else(|_| parse_temporal_expression(&trimmed))
+        .and_then(|x| { x.with_nanosecond(0) });
+
+    if let Some(datetime) = with_offset {
+        return Ok(TimeInput::Exact(datetime.with_timezone(&Utc)));
+    }
+
+    let local = NaiveDateTime::parse_from_str(&trimmed, "%Y-%m-%d %H:%M:%S")
+        .or_else(|_| NaiveDateTime::parse_from_str(&trimmed, "%Y-%m-%d %H:%M"))
+        .ok()
+        .filter(|x| x.year().abs() < 10_000);
+
+    if let Some(local) = local {
+        return from_local(local).map(TimeInput::Exact);
+    }
+
+    parse_temporal_expression(&trimmed)
+        .map(TimeInput::Exact)
         .map_err(|e| {
             if e.partial_match { e } else {
                 errors::InvalidFormatError::datetime(&trimmed)
             }
         })
+}
+
+/// Attempts to parse a point in time. A time without a date is today.
+pub fn parse_time_today(string: &str) -> Result<DateTime<Utc>, errors::InvalidFormatError> {
+    parse_time(string)?.on(Local::today().naive_local())
+}
+
+fn parse_naive_time(string: &str) -> Option<NaiveTime> {
+    NaiveTime::parse_from_str(string, "%H:%M:%S").or_else(|_| NaiveTime::parse_from_str(string, "%H:%M")).ok()
+}
+
+/// Multiplies a number with the seconds of its unit, unless the result is too large.
+fn to_seconds(number: i64, factor: i64) -> Option<i64> {
+    number.checked_mul(factor).filter(|seconds| (-MAX_SECONDS..=MAX_SECONDS).contains(seconds))
 }
 
 /// Gets the factor necessary to convert the unit into seconds.
@@ -41,9 +109,13 @@ fn get_factor(s: &str) -> Option<i64> {
 /// "in n seconds/minutes/hours/days/weeks/months/years" (future) or
 /// "n seconds/minutes/hours/days/weeks/months/years ago" (past).
 fn parse_temporal_expression(string: &str) -> Result<DateTime<Utc>, errors::InvalidFormatError> {
+    // The file can't hold fractions of a second.
+    let now = Utc::now();
+    let now = now.with_nanosecond(0).unwrap_or(now);
+
     // You can also say "now".
     if string == "now" {
-        return Ok(Utc::now());
+        return Ok(now);
     }
 
     // We could do this with regexes, but regexes tend to be slow
@@ -74,13 +146,10 @@ fn parse_temporal_expression(string: &str) -> Result<DateTime<Utc>, errors::Inva
         return Err(errors::InvalidFormatError::invalid_number(number_string));
     }
 
-    let duration = Duration::seconds(number * factor);
+    let seconds = to_seconds(number, factor).ok_or_else(|| errors::InvalidFormatError::invalid_number(number_string))?;
+    let duration = Duration::seconds(seconds);
 
-    if future {
-        Ok(Utc::now() + duration)
-    } else {
-        Ok(Utc::now() - duration)
-    }
+    Ok(if future { now + duration } else { now - duration })
 }
 
 const DURATION_SEGMENTS: &[i64] = &[
@@ -98,7 +167,8 @@ pub fn parse_duration(string: &str) -> Result<Duration, errors::InvalidFormatErr
         if fragments.len() == 2 {
             if let Ok(number) = fragments[0].parse::<i64>() {
                 if let Some(factor) = get_factor(fragments[1]) {
-                    return Ok(Duration::seconds(number * factor));
+                    return to_seconds(number, factor).map(Duration::seconds)
+                        .ok_or_else(|| errors::InvalidFormatError::invalid_number(fragments[0]));
                 }
             }
         }
@@ -115,13 +185,18 @@ pub fn parse_duration(string: &str) -> Result<Duration, errors::InvalidFormatErr
         if i <= duration_segment_count {
             if let Ok(number) = number.parse::<i64>() {
                 if number >= 0 && (i >= duration_segment_count - 1 || number < DURATION_SEGMENTS[i]) {
-                    seconds += if i == 0 { number } else { number * DURATION_SEGMENTS[0..i].iter().product::<i64>() };
+                    seconds = to_seconds(number, DURATION_SEGMENTS[0..i].iter().product())
+                        .and_then(|segment| to_seconds(seconds + segment, 1))
+                        .ok_or_else(|| errors::InvalidFormatError::invalid_number(string))?;
                     i += 1;
                     continue;
                 }
             }
 
-            return Err(errors::InvalidFormatError::invalid_number_with_bounds(number, DURATION_SEGMENTS[i]));
+            return Err(DURATION_SEGMENTS.get(i).map_or_else(
+                || errors::InvalidFormatError::invalid_number(number),
+                |bounds| errors::InvalidFormatError::invalid_number_with_bounds(number, *bounds)
+            ));
         }
 
         return Err(errors::InvalidFormatError::duration(string));
@@ -151,47 +226,93 @@ mod test {
     /// Asserts that the string is parsed as a point in time the given
     /// number of seconds away from now.
     fn assert_relative(string: &str, seconds: i64) {
-        let before = Utc::now() + Duration::seconds(seconds);
-        let actual = parse_datetime(string).unwrap_or_else(|e| panic!("{}: {}", string, e));
+        let before = Utc::now().with_nanosecond(0).unwrap() + Duration::seconds(seconds);
+        let actual = parse_time_today(string).unwrap_or_else(|e| panic!("{}: {}", string, e));
         let after = Utc::now() + Duration::seconds(seconds);
 
         assert!(before <= actual && actual <= after, "{} was parsed as {}", string, actual);
+        assert_eq!(actual.nanosecond(), 0);
     }
 
     #[test]
     fn test_datetime_rfc_2822() {
-        assert_eq!(parse_datetime("Thu, 16 Jul 2020 16:05:32 +0100").unwrap(), Utc.ymd(2020, 7, 16).and_hms(15, 5, 32));
+        assert_eq!(parse_time_today("Thu, 16 Jul 2020 16:05:32 +0100").unwrap(), Utc.ymd(2020, 7, 16).and_hms(15, 5, 32));
     }
 
     #[test]
     fn test_datetime_rfc_3339() {
-        assert_eq!(parse_datetime("2020-06-16T16:05:32+01:00").unwrap(), Utc.ymd(2020, 6, 16).and_hms(15, 5, 32));
-        assert_eq!(parse_datetime("2020-06-16T16:05:32Z").unwrap(), Utc.ymd(2020, 6, 16).and_hms(16, 5, 32));
+        assert_eq!(parse_time_today("2020-06-16T16:05:32+01:00").unwrap(), Utc.ymd(2020, 6, 16).and_hms(15, 5, 32));
+        assert_eq!(parse_time_today("2020-06-16T16:05:32Z").unwrap(), Utc.ymd(2020, 6, 16).and_hms(16, 5, 32));
     }
 
     #[test]
     fn test_datetime_drops_fractions_of_a_second() {
-        assert_eq!(parse_datetime("2020-06-16T16:05:32.750Z").unwrap(), Utc.ymd(2020, 6, 16).and_hms(16, 5, 32));
+        assert_eq!(parse_time_today("2020-06-16T16:05:32.750Z").unwrap(), Utc.ymd(2020, 6, 16).and_hms(16, 5, 32));
     }
 
     #[test]
     fn test_datetime_date_and_time_is_local() {
-        assert_eq!(parse_datetime("2020-06-16 16:05:32").unwrap(), local(2020, 6, 16, 16, 5, 32));
+        assert_eq!(parse_time_today("2020-06-16 16:05:32").unwrap(), local(2020, 6, 16, 16, 5, 32));
     }
 
     #[test]
     fn test_datetime_time_is_today() {
         let time = NaiveTime::from_hms(16, 5, 32);
         let before = Local::today().and_time(time).unwrap();
-        let actual = parse_datetime("16:05:32").unwrap();
+        let actual = parse_time_today("16:05:32").unwrap();
         let after = Local::today().and_time(time).unwrap();
 
         assert!(actual == before || actual == after);
+        assert_eq!(parse_time("16:05:32").unwrap(), TimeInput::Bare(time));
+    }
+
+    #[test]
+    fn test_time_without_seconds() {
+        assert_eq!(parse_time("10:30").unwrap(), TimeInput::Bare(NaiveTime::from_hms(10, 30, 0)));
+        assert_eq!(parse_time(" 7:05 ").unwrap(), TimeInput::Bare(NaiveTime::from_hms(7, 5, 0)));
+        assert_eq!(parse_time("2020-06-16 16:05").unwrap(), TimeInput::Exact(local(2020, 6, 16, 16, 5, 0)));
+    }
+
+    #[test]
+    fn test_time_yesterday() {
+        let yesterday = |time| (Local::today() - Duration::days(1)).and_time(time).unwrap().with_timezone(&Utc);
+
+        for (string, time) in &[("yesterday at 12:30", NaiveTime::from_hms(12, 30, 0)), ("yesterday  at 09:05:07", NaiveTime::from_hms(9, 5, 7))] {
+            let before = yesterday(*time);
+            let actual = parse_time(string).unwrap();
+            let after = yesterday(*time);
+
+            assert!(actual == TimeInput::Exact(before) || actual == TimeInput::Exact(after), "{}", string);
+        }
+    }
+
+    #[test]
+    fn test_time_input_on() {
+        let date = NaiveDate::from_ymd(2020, 6, 16);
+
+        assert_eq!(parse_time("16:05").unwrap().on(date).unwrap(), local(2020, 6, 16, 16, 5, 0));
+        assert_eq!(parse_time("2020-01-02 16:05").unwrap().on(date).unwrap(), local(2020, 1, 2, 16, 5, 0));
+    }
+
+    #[test]
+    fn test_huge_numbers() {
+        for string in &["999999 years ago", "in 999999 years", "9999999999999999 seconds ago", "9223372036854775807 weeks ago"] {
+            let error = parse_time(string).unwrap_err().to_string();
+            assert!(error.contains("Value must be a valid positive number."), "{}: {}", string, error);
+        }
+
+        for string in &["9999999999999:00:00:00", "9223372036854775807:0:0:0:0", "9223372036854775807:00:00", "999999 years", "9223372036854775807 weeks"] {
+            assert!(parse_duration(string).is_err(), "{}", string);
+        }
+
+        assert!(parse_duration("9999999999999:00:00:00").unwrap_err().to_string().contains("Value must be a valid positive number."));
+        assert!(parse_time("99999 years ago").is_ok());
+        assert_eq!(duration("99999 years"), 99_999 * 31_536_000);
     }
 
     #[test]
     fn test_datetime_surrounding_and_double_spaces() {
-        assert_eq!(parse_datetime("  2020-06-16  16:05:32 ").unwrap(), local(2020, 6, 16, 16, 5, 32));
+        assert_eq!(parse_time_today("  2020-06-16  16:05:32 ").unwrap(), local(2020, 6, 16, 16, 5, 32));
         assert_relative("2  weeks  ago", -1_209_600);
     }
 
@@ -213,7 +334,7 @@ mod test {
     #[test]
     fn test_datetime_number_must_be_positive() {
         for string in &["0 days ago", "-1 days ago", "in 0 days", "in -1 days", "x days ago", "in x days", "1.5 hours ago"] {
-            let error = parse_datetime(string).unwrap_err();
+            let error = parse_time_today(string).unwrap_err();
 
             assert!(error.partial_match, "{}", string);
             assert!(error.to_string().contains("Value must be a valid positive number."), "{}", string);
@@ -222,9 +343,9 @@ mod test {
 
     #[test]
     fn test_datetime_invalid() {
-        for string in &["", " ", "yesterday", "2 weeks", "in 2", "ago", "2 weeks ago now", "2 fortnights ago", "2 weeks before",
-                        "25:00:00", "16:60:00", "2020-13-01 00:00:00", "2020-02-30 00:00:00", "2020-06-16"] {
-            let error = parse_datetime(string).unwrap_err();
+        for string in &["", " ", "yesterday", "yesterday at", "yesterday at 25:00", "yesterday at noon", "2 weeks", "in 2", "ago", "2 weeks ago now", "2 fortnights ago", "2 weeks before",
+                        "25:00:00", "16:60:00", "24:00", "16:60", "16:", "16", "+99999-01-01 00:00", "2020-13-01 00:00:00", "2020-02-30 00:00:00", "2020-06-16"] {
+            let error = parse_time_today(string).unwrap_err();
 
             assert!(error.to_string().contains("Valid formats include:"), "{}", string);
         }
@@ -263,9 +384,11 @@ mod test {
 
     #[test]
     fn test_duration_invalid_segments() {
-        for string in &["00:-1", "-1:00", "a:00", "00:a", ":", "1::00", ":30", "1:0:0:0:0:0"] {
+        for string in &["00:-1", "-1:00", "a:00", "00:a", ":", "1::00", ":30", "1:0:0:0:0:0", "x:0:0:0:0", "-1:0:0:0:0"] {
             assert!(parse_duration(string).is_err(), "{}", string);
         }
+
+        assert!(parse_duration("x:0:0:0:0").unwrap_err().to_string().contains("\"x\". Value must be a valid positive number."));
     }
 
     #[test]

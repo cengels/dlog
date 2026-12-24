@@ -1,18 +1,18 @@
-use chrono::{DateTime, Duration, Utc};
+use chrono::{DateTime, Duration, Local, NaiveDate, Utc};
 use clap::Args;
 use colored::Colorize;
 use super::Subcommand;
-use crate::{cli_error::CliError, entries::{Entry, EntryCore}, files, format, input::parse_datetime, input::parse_duration, operations::{self, FillRequest, Filled}};
+use crate::{cli_error::CliError, entries::{Entry, EntryCore}, errors::Error, files, format, input::{TimeInput, parse_duration, parse_time}, operations::{self, FillRequest, Filled}};
 
 /// Fills the time between the last time entry and now with a new time entry.
 #[derive(Args, Debug)]
 pub struct Fill {
     /// A date-time, time, or temporal expression when the entry started.
-    #[arg(short = 'f', long, value_parser = parse_datetime)]
-    from: Option<DateTime<Utc>>,
+    #[arg(short = 'f', long, value_parser = parse_time)]
+    from: Option<TimeInput>,
     /// A date-time, time, or temporal expression when the entry stopped.
-    #[arg(short = 't', long, value_parser = parse_datetime)]
-    to: Option<DateTime<Utc>>,
+    #[arg(short = 't', long, value_parser = parse_time)]
+    to: Option<TimeInput>,
     /// A duration to say how long the entry lasted from start.
     #[arg(short = 'd', long, value_parser = parse_duration)]
     duration: Option<Duration>,
@@ -59,18 +59,34 @@ impl Subcommand for Fill {
     }
 }
 
-fn get_canonical_to(from: &DateTime<Utc>, to: DateTime<Utc>) -> DateTime<Utc> {
-    if from.date() < to.date() {
-        // Interprets the given `to` as belonging to the previous
-        // day if it the time is past midnight
-        let previous_day_time = to - Duration::days(1);
+/// Adds to an error what the user can do about it.
+fn explain(error: Error) -> CliError {
+    match error {
+        Error::IncompleteStart(from) => CliError::Other(format!(
+            "The last entry was started at {} and is incomplete, so dlog fill can't have its own start. Complete it first, or remove it with dlog remove.",
+            from.with_timezone(&Local).format("%Y-%m-%d %H:%M:%S")
+        ).into()),
+        error => error.into()
+    }
+}
 
-        if *from < previous_day_time {
-            return previous_day_time;
+/// Gets the end of an entry with the given start. A time without a date is today, or yesterday
+/// if the entry would otherwise last more than a day.
+fn resolve_to(from: &DateTime<Utc>, to: TimeInput) -> Result<DateTime<Utc>, CliError> {
+    let today = Local::today().naive_local();
+
+    if let TimeInput::Bare(_) = to {
+        if let Some(yesterday) = to.on(today - Duration::days(1)).ok().filter(|yesterday| from < yesterday) {
+            return Ok(yesterday);
         }
     }
 
-    to
+    resolve(to, today)
+}
+
+/// Gets the point in time, which is on the given date if it is a bare time.
+fn resolve(time: TimeInput, date: NaiveDate) -> Result<DateTime<Utc>, CliError> {
+    time.on(date).map_err(|error| CliError::Usage(error.to_string()))
 }
 
 impl Fill {
@@ -87,7 +103,7 @@ impl Fill {
         }
 
         let mut request = FillRequest {
-            from: self.from,
+            from: self.from.map(|from| resolve(from, Local::today().naive_local())).transpose()?,
             to: None,
             activity: entry_core.activity,
             project: entry_core.project,
@@ -97,8 +113,8 @@ impl Fill {
             is_new: self.new
         };
 
-        let from = request.start(entries)?;
-        request.to = self.to.map(|to| get_canonical_to(&from, to));
+        let from = request.start(entries).map_err(explain)?;
+        request.to = self.to.map(|to| resolve_to(&from, to)).transpose()?;
 
         if let Some(duration) = self.duration {
             if let Some(to) = request.to {
@@ -108,19 +124,27 @@ impl Fill {
             }
         }
 
-        Ok(operations::fill(entries, &request)?)
+        operations::fill(entries, &request).map_err(explain)
     }
 }
 
 #[cfg(test)]
 mod test {
-    use chrono::Timelike;
+    use chrono::{Timelike, TimeZone};
     use super::*;
 
     const HOUR: i64 = 3600;
 
     fn now() -> DateTime<Utc> {
         Utc::now().with_nanosecond(0).unwrap()
+    }
+
+    /// Gets the point in time given as an exact time.
+    fn exact(input: Option<TimeInput>) -> DateTime<Utc> {
+        match input {
+            Some(TimeInput::Exact(datetime)) => datetime,
+            input => panic!("{:?}", input)
+        }
     }
 
     fn new_fill(activity_project_tags: &str) -> Fill {
@@ -187,10 +211,10 @@ mod test {
     #[test]
     fn test_from() {
         let mut fill = new_fill("reading");
-        fill.from = Some(now() - Duration::seconds(HOUR));
+        fill.from = Some(TimeInput::Exact(now() - Duration::seconds(HOUR)));
         let entry = fill_after(&last_entry(), &fill).unwrap();
 
-        assert_eq!(entry.from, fill.from.unwrap());
+        assert_eq!(entry.from, exact(fill.from));
         assert_ends_now(&entry);
     }
 
@@ -198,22 +222,22 @@ mod test {
     fn test_to() {
         let last = last_entry();
         let mut fill = new_fill("reading");
-        fill.to = Some(now() - Duration::seconds(HOUR));
+        fill.to = Some(TimeInput::Exact(now() - Duration::seconds(HOUR)));
         let entry = fill_after(&last, &fill).unwrap();
 
         assert_eq!(entry.from, last.to);
-        assert_eq!(entry.to, fill.to.unwrap());
+        assert_eq!(entry.to, exact(fill.to));
     }
 
     #[test]
     fn test_from_and_to() {
         let mut fill = new_fill("reading");
-        fill.from = Some(now() - Duration::seconds(HOUR));
-        fill.to = Some(now() - Duration::seconds(60));
+        fill.from = Some(TimeInput::Exact(now() - Duration::seconds(HOUR)));
+        fill.to = Some(TimeInput::Exact(now() - Duration::seconds(60)));
         let entry = fill_after(&last_entry(), &fill).unwrap();
 
-        assert_eq!(entry.from, fill.from.unwrap());
-        assert_eq!(entry.to, fill.to.unwrap());
+        assert_eq!(entry.from, exact(fill.from));
+        assert_eq!(entry.to, exact(fill.to));
     }
 
     #[test]
@@ -230,30 +254,30 @@ mod test {
     #[test]
     fn test_duration_and_from() {
         let mut fill = new_fill("reading");
-        fill.from = Some(now() - Duration::seconds(HOUR));
+        fill.from = Some(TimeInput::Exact(now() - Duration::seconds(HOUR)));
         fill.duration = Some(Duration::minutes(10));
         let entry = fill_after(&last_entry(), &fill).unwrap();
 
-        assert_eq!(entry.from, fill.from.unwrap());
-        assert_eq!(entry.to, fill.from.unwrap() + Duration::minutes(10));
+        assert_eq!(entry.from, exact(fill.from));
+        assert_eq!(entry.to, exact(fill.from) + Duration::minutes(10));
     }
 
     #[test]
     fn test_duration_and_to() {
         let mut fill = new_fill("reading");
-        fill.to = Some(now() - Duration::seconds(HOUR));
+        fill.to = Some(TimeInput::Exact(now() - Duration::seconds(HOUR)));
         fill.duration = Some(Duration::minutes(10));
         let entry = fill_after(&last_entry(), &fill).unwrap();
 
-        assert_eq!(entry.from, fill.to.unwrap() - Duration::minutes(10));
-        assert_eq!(entry.to, fill.to.unwrap());
+        assert_eq!(entry.from, exact(fill.to) - Duration::minutes(10));
+        assert_eq!(entry.to, exact(fill.to));
     }
 
     #[test]
     fn test_duration_from_and_to() {
         let mut fill = new_fill("reading");
-        fill.from = Some(now() - Duration::seconds(HOUR));
-        fill.to = Some(now());
+        fill.from = Some(TimeInput::Exact(now() - Duration::seconds(HOUR)));
+        fill.to = Some(TimeInput::Exact(now()));
         fill.duration = Some(Duration::minutes(10));
 
         assert!(fill_after(&last_entry(), &fill).unwrap_err().to_string().contains("Only two of the three arguments"));
@@ -341,11 +365,11 @@ mod test {
     }
 
     #[test]
-    fn test_completes_incomplete_entry_with_other_start() {
+    fn test_incomplete_entry_keeps_its_start() {
         let mut fill = new_fill("reading");
-        fill.from = Some(now() - Duration::minutes(10));
+        fill.from = Some(TimeInput::Exact(now() - Duration::minutes(10)));
 
-        assert_eq!(fill_after(&incomplete_entry(), &fill).unwrap().from, fill.from.unwrap());
+        assert!(fill_after(&incomplete_entry(), &fill).unwrap_err().to_string().contains("so dlog fill can't have its own start."));
     }
 
     #[test]
@@ -353,16 +377,56 @@ mod test {
         let last = last_entry();
 
         let mut ends_before_start = new_fill("reading");
-        ends_before_start.from = Some(now() - Duration::minutes(10));
-        ends_before_start.to = Some(now() - Duration::minutes(20));
+        ends_before_start.from = Some(TimeInput::Exact(now() - Duration::minutes(10)));
+        ends_before_start.to = Some(TimeInput::Exact(now() - Duration::minutes(20)));
         assert!(fill_after(&last, &ends_before_start).unwrap_err().to_string().contains("The end must not be before the start."));
 
         let mut starts_in_future = new_fill("reading");
-        starts_in_future.from = Some(now() + Duration::minutes(10));
+        starts_in_future.from = Some(TimeInput::Exact(now() + Duration::minutes(10)));
         assert!(fill_after(&last, &starts_in_future).unwrap_err().to_string().contains("The start must not be in the future."));
 
         let mut ends_in_future = new_fill("reading");
         ends_in_future.duration = Some(Duration::hours(3));
         assert!(fill_after(&last, &ends_in_future).unwrap_err().to_string().contains("The end must not be in the future."));
+    }
+
+    #[test]
+    fn test_bare_to_is_moved_back_a_day() {
+        let mut last = last_entry();
+        let expected = now() - Duration::seconds(HOUR);
+        let mut fill = new_fill("reading");
+        fill.to = Some(TimeInput::Bare(expected.with_timezone(&Local).time()));
+
+        // Also right if this is yesterday, that is, in the first hour of the day.
+        assert_eq!(fill_after(&last, &fill).unwrap().to, expected);
+
+        // The entry would last more than a day
+        last.from = now() - Duration::days(3);
+        last.to = last.from + Duration::seconds(HOUR);
+        let to = fill_after(&last, &fill).unwrap().to.with_timezone(&Local);
+        assert_eq!(to.time(), expected.with_timezone(&Local).time());
+        assert_eq!(to.date(), Local::today() - Duration::days(1));
+    }
+
+    #[test]
+    fn test_exact_to_is_never_moved() {
+        let mut last = last_entry();
+        last.from = now() - Duration::days(3);
+        last.to = last.from + Duration::seconds(HOUR);
+        let mut fill = new_fill("reading");
+        fill.to = Some(TimeInput::Exact(now() - Duration::seconds(HOUR)));
+
+        assert_eq!(fill_after(&last, &fill).unwrap().to, exact(fill.to));
+    }
+
+    #[test]
+    fn test_resolve_to() {
+        let today = Local::today().naive_local();
+        let noon = |days| TimeInput::Bare(chrono::NaiveTime::from_hms(12, 0, 0)).on(today - Duration::days(days)).unwrap();
+        let bare = TimeInput::Bare(chrono::NaiveTime::from_hms(12, 0, 0));
+
+        assert_eq!(resolve_to(&(noon(1) - Duration::seconds(1)), bare).unwrap(), noon(1));
+        assert_eq!(resolve_to(&noon(1), bare).unwrap(), noon(0));
+        assert_eq!(resolve_to(&Utc.timestamp(1, 0), TimeInput::Exact(noon(0))).unwrap(), noon(0));
     }
 }

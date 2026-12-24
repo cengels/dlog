@@ -4,7 +4,7 @@ use clap::{ArgAction, Args};
 use format::TimePeriod;
 use pager::Pager;
 use super::Subcommand;
-use crate::{cli_error::CliError, data::{DURATION_WIDTH, FIELD_WIDTH, Statistics}, entries::{Entry, EntryCore}, files, format, input::parse_datetime};
+use crate::{cli_error::CliError, data::{DURATION_WIDTH, FIELD_WIDTH, Statistics}, entries::{Entry, EntryCore}, files, format, input::parse_time_today};
 
 /// Finds the total time spent on certain activities or projects within a given time frame.
 /// You can specify multiple filters to further narrow down the result.
@@ -20,10 +20,10 @@ pub struct Summary {
     #[arg(short = 'm', long)]
     message: Option<String>,
     /// Only summarizes entries after this date-time.
-    #[arg(short = 'f', long, value_parser = parse_datetime)]
+    #[arg(short = 'f', long, value_parser = parse_time_today)]
     from: Option<DateTime<Utc>>,
     /// Only summarizes entries before this date-time.
-    #[arg(short = 't', long, value_parser = parse_datetime)]
+    #[arg(short = 't', long, value_parser = parse_time_today)]
     to: Option<DateTime<Utc>>,
     /// Only summarizes entries from today.
     #[arg(short = 'd', long, conflicts_with_all = ["to", "from", "week", "year", "all"])]

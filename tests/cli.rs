@@ -68,6 +68,14 @@ impl Dlog {
         Run::from(self.command(args).output().unwrap())
     }
 
+    /// Runs dlog in another time zone and asserts that it didn't print an error.
+    #[cfg(unix)]
+    fn run_in_zone(&self, zone: &str, args: &[&str]) -> Run {
+        let run = Run::from(self.command(args).env("TZ", zone).output().unwrap());
+        assert!(run.stderr.is_empty() && run.code == Some(0), "{:?} in {}: {:?}", args, zone, run);
+        run
+    }
+
     /// Runs dlog and asserts that it didn't print an error.
     fn run_ok(&self, args: &[&str]) -> Run {
         let run = self.run(args);
@@ -311,6 +319,29 @@ fn test_fill_completes_started_entry() {
     assert!(run.stdout.starts_with("Updated entry coding:dlog +rust from "), "{:?}", run);
     assert_eq!(dlog.content().lines().count(), 2);
     assert_eq!(dlog.last()[2..], ["coding", "dlog", "rust", ""]);
+}
+
+#[test]
+fn test_fill_refuses_start_after_start() {
+    let from = Utc::now().timestamp() - 1800;
+    let dlog = Dlog::with_lines(&[format!("{},0,\"\",\"\",\"\",\"\"\n", from)]);
+    let before = dlog.content();
+    let expected = format!(
+        "error: The last entry was started at {} and is incomplete, so dlog fill can't have its own start. Complete it first, or remove it with dlog remove.\n",
+        Utc.timestamp(from, 0).format("%Y-%m-%d %H:%M:%S")
+    );
+
+    for args in &[
+        vec!["-f", "10 minutes ago"], vec!["-f", "2 hours ago", "-t", "1 hour ago"], vec!["-f", "10 minutes ago", "-d", "1 minute"],
+        vec!["-u", "-f", "10 minutes ago"], vec!["-n", "-f", "10 minutes ago"], vec!["-t", "5 minutes ago", "-d", "1 minute"]
+    ] {
+        let run = dlog.run(&[&["fill", "coding"], &args[..]].concat());
+        assert_eq!((run.code, &run.stderr), (Some(1), &expected), "{:?}", args);
+        assert_eq!(dlog.content(), before);
+    }
+
+    dlog.run_ok(&["fill", "coding", "-d", "10 minutes"]);
+    assert_eq!(dlog.last()[..2], [from.to_string(), (from + 600).to_string()]);
 }
 
 /// Changes that were made at the same time by different processes must all be there.
@@ -648,6 +679,121 @@ fn test_fill_refuses_tag_with_comma() {
 
     assert!(dlog.run(&["fill", "coding", "+rust,tests"]).stderr.contains("A tag must not contain a comma."));
     assert_eq!(dlog.content(), before);
+}
+
+/// Zones 14 hours before and 12 hours after UTC, so that the date in at least one of them differs
+/// from the date in UTC at any time.
+#[cfg(unix)]
+const DISTANT_ZONES: [&str; 2] = ["AAA-14", "BBB+12"];
+
+#[cfg(unix)]
+#[test]
+fn test_log_groups_by_local_date() {
+    let dlog = Dlog::with_lines(&[
+        // 22:00 to 23:00 on June 2 in Berlin
+        String::from("1591128000,1591131600,\"reading\",\"\",\"\",\"\"\n"),
+        // 23:30 to 00:30
+        String::from("1591133400,1591137000,\"gaming\",\"\",\"\",\"\"\n"),
+        // 01:30 to 02:30 on June 3, which is on two days in UTC
+        String::from("1591140600,1591144200,\"coding\",\"\",\"\",\"\"\n")
+    ]);
+    let stdout = dlog.run_in_zone("Europe/Berlin", &["log", "-P"]).stdout;
+    let lines: Vec<&str> = stdout.lines().map(str::trim).filter(|line| !line.is_empty()).collect();
+
+    assert_eq!(lines.len(), 5, "{}", stdout);
+    assert_eq!(lines[0], "Wednesday, 3 June 2020");
+    assert!(lines[1].starts_with("01:30:00 to 02:30:00 ("), "{}", stdout);
+    assert_eq!(lines[2], "Tuesday, 2 June 2020");
+    assert!(lines[3].starts_with("22:00:00 to 23:00:00 ("), "{}", stdout);
+    assert!(lines[4].starts_with("23:30:00 to 2020-06-03 00:30:00 ("), "{}", stdout);
+
+    let removed = dlog.run_in_zone("Europe/Berlin", &["remove", "-y"]).stdout;
+    assert!(removed.contains(" from 01:30:00 to 02:30:00 ("), "{}", removed);
+}
+
+#[cfg(unix)]
+#[test]
+fn test_today_is_local() {
+    for zone in &DISTANT_ZONES {
+        let dlog = Dlog::new();
+        let started = dlog.run_in_zone(zone, &["start"]).stdout;
+        assert!(started.contains(" entry today at "), "{} in {}", started, zone);
+
+        dlog.run_in_zone(zone, &["fill", "coding"]);
+        let log = dlog.run_in_zone(zone, &["log", "-P"]).stdout;
+        assert!(log.lines().next().unwrap().ends_with(" (today)"), "{} in {}", log, zone);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn test_clock_changes() {
+    let dlog = Dlog::with_lines(&[String::from("1585400000,1585400060,\"shower\",\"\",\"\",\"\"\n")]);
+    let before = dlog.content();
+    let args = |time| vec!["fill", "coding", "--from", time, "-d", "10 minutes"];
+
+    // The clock was set forward from 02:00 to 03:00.
+    let run = Run::from(dlog.command(&args("2020-03-29 02:30")).env("TZ", "Europe/Berlin").output().unwrap());
+    assert_eq!(run.code, Some(2), "{:?}", run);
+    assert!(run.stderr.contains("2020-03-29 02:30:00") && run.stderr.contains("This time doesn't exist"), "{:?}", run);
+    assert_eq!(dlog.content(), before);
+
+    dlog.run_in_zone("Europe/Berlin", &args("2020-03-29 01:30"));
+    assert_eq!(dlog.last()[0], "1585441800");
+    dlog.run_in_zone("Europe/Berlin", &args("2020-03-29 03:30"));
+    assert_eq!(dlog.last()[0], "1585445400");
+
+    // The clock was set back from 03:00 to 02:00, so 02:30 exists twice.
+    dlog.run_in_zone("Europe/Berlin", &args("2020-10-25 02:30"));
+    assert_eq!(dlog.last()[0], "1603585800");
+}
+
+#[test]
+fn test_fill_exact_to_is_not_moved() {
+    // From December 20, 10:00
+    let dlog = Dlog::with_lines(&[String::from("1608454800,1608458400,\"shower\",\"\",\"\",\"\"\n")]);
+    dlog.run_ok(&["fill", "coding", "--to", "2020-12-22T12:00:00+00:00"]);
+
+    assert_eq!(dlog.last()[1], "1608638400");
+}
+
+#[test]
+fn test_fill_identical_entry_can_shorten_it() {
+    let dlog = Dlog::with_last_entry();
+    let from: i64 = dlog.last()[0].parse().unwrap();
+    let run = dlog.run_ok(&["fill", "shower", "-d", "10 minutes"]);
+
+    assert!(run.stdout.ends_with("(10m 00s) [-50m 00s].\n"), "{:?}", run);
+    assert_eq!(dlog.content().lines().count(), 2);
+    assert_eq!(dlog.last()[1], (from + 600).to_string());
+}
+
+#[test]
+fn test_huge_and_malformed_numbers() {
+    let dlog = Dlog::with_last_entry();
+    let before = dlog.content();
+
+    for args in &[["-f", "999999 years ago"], ["-d", "9999999999999:00:00:00"], ["-d", "x:0:0:0:0"], ["-d", "999999999 years"]] {
+        let run = dlog.run(&[&["fill", "coding"], &args[..]].concat());
+
+        assert_eq!(run.code, Some(2), "{:?}: {:?}", args, run);
+        assert!(run.stderr.contains("Value must be a valid positive number."), "{:?}: {:?}", args, run);
+        assert_eq!(dlog.content(), before);
+    }
+}
+
+#[test]
+fn test_times_without_seconds() {
+    let dlog = Dlog::with_last_entry();
+    let filters: &[&[&str]] = &[&["-f", "yesterday at 00:00"], &["-f", "2020-01-01 10:30"], &["-f", "2020-01-01 10:30", "-t", "in 1 day"]];
+
+    for command in &["log", "summary", "count"] {
+        for filter in filters {
+            let stdout = dlog.run_ok(&[&[*command, "-P"], *filter].concat()).stdout;
+            assert!(stdout.contains("shower"), "{} {:?}: {}", command, filter, stdout);
+        }
+        assert_eq!(dlog.run(&[command, "-P", "-t", "10:30x"]).code, Some(2));
+    }
 }
 
 #[test]

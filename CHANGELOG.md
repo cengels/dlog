@@ -25,7 +25,11 @@ if you wish to upgrade.
   that contain a comma
 - **Changed**: every command fails if the `entries` file contains an entry that
   makes no sense or overlaps another one, and names the entry
+- **Changed**: `dlog fill` can't have a start of its own (`--from`, or `--to` with
+  `--duration`) after `dlog start`
 - **Changed**: entries are kept sorted by their start
+- **Added**: times can be given without seconds (`10:30`) and as
+  `yesterday at <time>`
 - **Changed**: `dlog fill --from` can create the very first entry
 - **Changed**: a `+` starts a tag only at the start of a word, so `c++ practice` is
   an activity and `+c++` a tag
@@ -38,6 +42,14 @@ if you wish to upgrade.
   the permissions of the file
 - **Fixed**: an unreadable `entries` file was treated as empty, and overwritten
   by the next change. It is now an error that names the damaged line
+- **Fixed**: `dlog fill --to` moved a time with a date back a day if the entry
+  lasted more than a day. Only a time without a date is moved now
+- **Fixed**: `dlog log` listed entries under the date in UTC instead of the local
+  date
+- **Fixed**: very large numbers in times and durations, and an invalid number of
+  weeks in a duration, crashed dlog
+- **Fixed**: a local time that is skipped when the clock is set forward was
+  silently replaced. It is now an error
 - **Fixed**: `dlog fill -n` left an incomplete entry behind
 - **Fixed**: `dlog fill` started at the end of the wrong entry, and `dlog log`,
   `dlog summary`, and `dlog count` missed entries, if entries had been added out

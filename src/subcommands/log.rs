@@ -3,7 +3,7 @@ use clap::Args;
 use colored::Colorize;
 use pager::Pager;
 use super::Subcommand;
-use crate::{cli_error::CliError, entries::{Entry, EntryCore}, files, format, input::parse_datetime};
+use crate::{cli_error::CliError, entries::{Entry, EntryCore}, files, format, input::parse_time_today};
 
 /// Prints a log of the last n (or all if -l is not specified) entries.
 #[derive(Args, Debug)]
@@ -16,10 +16,10 @@ pub struct Log {
     #[arg(short = 'm', long)]
     message: Option<String>,
     /// Only prints entries after this date-time.
-    #[arg(short = 'f', long, value_parser = parse_datetime)]
+    #[arg(short = 'f', long, value_parser = parse_time_today)]
     from: Option<DateTime<Utc>>,
     /// Only prints entries before this date-time.
-    #[arg(short = 't', long, value_parser = parse_datetime)]
+    #[arg(short = 't', long, value_parser = parse_time_today)]
     to: Option<DateTime<Utc>>,
     /// Limits the printed entries to the last n entries.
     #[arg(short, long, default_value = "0")]
@@ -53,7 +53,7 @@ impl Subcommand for Log {
         }
 
         let entry_core = self.activity_project_tags.join(" ").parse::<EntryCore>().unwrap();
-        let mut day = Utc::now().date();
+        let mut day = format::local_date(&Utc::now());
         let mut day_entries = Vec::<&Entry>::new();
         let mut counter = 0;
 
@@ -71,7 +71,7 @@ impl Subcommand for Log {
             // day's entries are not (first to last).
             // So we need to gather a day's entries first so we can then
             // print them in the reverse (double-reversed) order.
-            let entry_day = entry.from.date();
+            let entry_day = format::local_date(&entry.from);
 
             if entry_day != day {
                 self.print_entries_for_day(&day_entries);
@@ -98,7 +98,7 @@ impl Subcommand for Log {
 impl Log {
     fn print_entries_for_day(&self, entries: &[&Entry]) {
         if let Some(first) = entries.first() {
-            println!("{}\n", format::date(first.from.date()));
+            println!("{}\n", format::date(format::local_date(&first.from)));
 
             for entry in entries.iter().rev() {
                 println!("    {}", format::entry_row(entry));

@@ -1,3 +1,5 @@
+use chrono::{DateTime, Local, Utc};
+
 /// An error when working with the entries.
 #[derive(Debug)]
 pub enum Error {
@@ -11,6 +13,8 @@ pub enum Error {
     Invalid(String),
     /// The last entry is incomplete, so another one can't be started.
     Incomplete,
+    /// The last entry, which started at this time, is incomplete, so the next one can't have a start.
+    IncompleteStart(DateTime<Utc>),
     /// There is no entry to work on.
     NoEntry,
     /// Reading or writing a file failed.
@@ -25,6 +29,8 @@ impl std::fmt::Display for Error {
             Self::Changed => f.write_str("The entry was changed or removed in the meantime."),
             Self::Invalid(message) => f.write_str(message),
             Self::Incomplete => f.write_str("The last entry is incomplete. Please complete it first before starting another incomplete entry."),
+            Self::IncompleteStart(from) => write!(f, "The last entry was started at {} and is incomplete, so the next entry can't have its own start.",
+                from.with_timezone(&Local).format("%Y-%m-%d %H:%M:%S")),
             Self::NoEntry => f.write_str("There are no entries yet."),
             Self::Io(error) => write!(f, "The entries file can't be read or written: {}", error)
         }
