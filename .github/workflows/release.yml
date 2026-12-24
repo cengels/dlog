@@ -1,0 +1,97 @@
+# Builds the program and the native library for all platforms. A pushed version tag also
+# publishes them as a release. Started by hand, it only keeps them as artifacts of the run.
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build for ${{ matrix.platform }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      matrix:
+        include:
+          - platform: windows-x64
+            runner: windows-latest
+            library: dlog.dll
+            program: dlog.exe
+            # Includes the C runtime, which isn't installed on every computer.
+            rustflags: -C target-feature=+crt-static
+          - platform: linux-x64
+            # The oldest image available: the files need at least its version of glibc.
+            runner: ubuntu-22.04
+            library: libdlog.so
+            program: dlog
+          - platform: macos-arm64
+            runner: macos-latest
+            library: libdlog.dylib
+            program: dlog
+          - platform: macos-x64
+            runner: macos-15-intel
+            library: libdlog.dylib
+            program: dlog
+    env:
+      RUSTFLAGS: ${{ matrix.rustflags }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Rust
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+      - name: Test
+        run: cargo test --locked
+      - name: Build
+        run: cargo build --release --locked
+      - name: Package
+        env:
+          PLATFORM: ${{ matrix.platform }}
+          LIBRARY: ${{ matrix.library }}
+          PROGRAM: ${{ matrix.program }}
+        run: |
+          mkdir dist
+          cp LICENSE target/release/
+          cd target/release
+          # Only zip keeps the program executable, but Windows doesn't have it.
+          if [ "$RUNNER_OS" = Windows ]; then pack=(7z a -tzip); else pack=(zip); fi
+          "${pack[@]}" "../../dist/dlog-library-$PLATFORM.zip" "$LIBRARY" LICENSE
+          "${pack[@]}" "../../dist/dlog-cli-$PLATFORM.zip" "$PROGRAM" LICENSE
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dlog-${{ matrix.platform }}
+          path: dist/*.zip
+          if-no-files-found: error
+
+  release:
+    name: Publish the release
+    needs: build
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check that the tag matches the version
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::The tag is $GITHUB_REF_NAME, but the version in Cargo.toml is $version."
+            exit 1
+          fi
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          (cd dist && sha256sum -- *.zip > SHA256SUMS)
+          gh release create "$GITHUB_REF_NAME" dist/* --verify-tag --title "$GITHUB_REF_NAME" \
+            --notes "See the [changelog](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/CHANGELOG.md)."
