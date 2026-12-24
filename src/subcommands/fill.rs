@@ -141,3 +141,253 @@ impl Fill {
         Ok(entry)
     }
 }
+
+#[cfg(test)]
+mod test {
+    use super::*;
+
+    const HOUR: i64 = 3600;
+
+    fn now() -> DateTime<Utc> {
+        Utc::now().with_nanosecond(0).unwrap()
+    }
+
+    fn new_fill(activity_project_tags: &str) -> Fill {
+        Fill {
+            from: None,
+            to: None,
+            duration: None,
+            message: None,
+            update: false,
+            new: false,
+            activity_project_tags: activity_project_tags.split_whitespace().map(ToOwned::to_owned).collect()
+        }
+    }
+
+    /// A complete entry that lasted from three hours to two hours ago.
+    fn last_entry() -> Entry {
+        Entry {
+            from: now() - Duration::seconds(3 * HOUR),
+            to: now() - Duration::seconds(2 * HOUR),
+            activity: String::from("coding"),
+            project: String::from("dlog"),
+            tags: vec![String::from("rust")],
+            comment: String::from("comment")
+        }
+    }
+
+    fn incomplete_entry() -> Entry {
+        let mut entry = Entry::new();
+        entry.from = now() - Duration::seconds(HOUR);
+        entry
+    }
+
+    /// Asserts that the entry ended when it was parsed.
+    fn assert_ends_now(entry: &Entry) {
+        assert!((now() - entry.to).num_seconds() <= 1, "{:?}", entry);
+    }
+
+    #[test]
+    fn test_starts_at_end_of_last_entry() {
+        let last = last_entry();
+        let entry = new_fill("reading:book +fun").parse_entry(&last).unwrap();
+
+        assert_eq!(entry.from, last.to);
+        assert_ends_now(&entry);
+        assert_eq!(entry.activity, "reading");
+        assert_eq!(entry.project, "book");
+        assert_eq!(entry.tags, vec!["fun"]);
+        assert_eq!(entry.comment, "");
+    }
+
+    #[test]
+    fn test_message() {
+        let mut fill = new_fill("reading");
+        fill.message = Some(String::from("a comment"));
+
+        assert_eq!(fill.parse_entry(&last_entry()).unwrap().comment, "a comment");
+    }
+
+    #[test]
+    fn test_from() {
+        let mut fill = new_fill("reading");
+        fill.from = Some(now() - Duration::seconds(HOUR));
+        let entry = fill.parse_entry(&last_entry()).unwrap();
+
+        assert_eq!(entry.from, fill.from.unwrap());
+        assert_ends_now(&entry);
+    }
+
+    #[test]
+    fn test_to() {
+        let last = last_entry();
+        let mut fill = new_fill("reading");
+        fill.to = Some(now() - Duration::seconds(HOUR));
+        let entry = fill.parse_entry(&last).unwrap();
+
+        assert_eq!(entry.from, last.to);
+        assert_eq!(entry.to, fill.to.unwrap());
+    }
+
+    #[test]
+    fn test_from_and_to() {
+        let mut fill = new_fill("reading");
+        fill.from = Some(now() - Duration::seconds(HOUR));
+        fill.to = Some(now() - Duration::seconds(60));
+        let entry = fill.parse_entry(&last_entry()).unwrap();
+
+        assert_eq!(entry.from, fill.from.unwrap());
+        assert_eq!(entry.to, fill.to.unwrap());
+    }
+
+    #[test]
+    fn test_duration() {
+        let last = last_entry();
+        let mut fill = new_fill("reading");
+        fill.duration = Some(Duration::minutes(10));
+        let entry = fill.parse_entry(&last).unwrap();
+
+        assert_eq!(entry.from, last.to);
+        assert_eq!(entry.to, last.to + Duration::minutes(10));
+    }
+
+    #[test]
+    fn test_duration_and_from() {
+        let mut fill = new_fill("reading");
+        fill.from = Some(now() - Duration::seconds(HOUR));
+        fill.duration = Some(Duration::minutes(10));
+        let entry = fill.parse_entry(&last_entry()).unwrap();
+
+        assert_eq!(entry.from, fill.from.unwrap());
+        assert_eq!(entry.to, fill.from.unwrap() + Duration::minutes(10));
+    }
+
+    #[test]
+    fn test_duration_and_to() {
+        let mut fill = new_fill("reading");
+        fill.to = Some(now() - Duration::seconds(HOUR));
+        fill.duration = Some(Duration::minutes(10));
+        let entry = fill.parse_entry(&last_entry()).unwrap();
+
+        assert_eq!(entry.from, fill.to.unwrap() - Duration::minutes(10));
+        assert_eq!(entry.to, fill.to.unwrap());
+    }
+
+    #[test]
+    fn test_duration_from_and_to() {
+        let mut fill = new_fill("reading");
+        fill.from = Some(now() - Duration::seconds(HOUR));
+        fill.to = Some(now());
+        fill.duration = Some(Duration::minutes(10));
+
+        assert!(fill.parse_entry(&last_entry()).unwrap_err().to_string().contains("Only two of the three arguments"));
+    }
+
+    #[test]
+    fn test_no_activity() {
+        for string in &["", ":project", "+tag", ":project +tag"] {
+            let error = new_fill(string).parse_entry(&last_entry()).unwrap_err();
+
+            assert!(error.to_string().contains("Please specify at least an activity."), "{}", string);
+        }
+    }
+
+    #[test]
+    fn test_same_content_extends_last_entry() {
+        let last = last_entry();
+        let mut fill = new_fill("coding:dlog +rust");
+        fill.message = Some(String::from("comment"));
+        let entry = fill.parse_entry(&last).unwrap();
+
+        assert!(entry.content_equals(&last));
+        assert_eq!(entry.from, last.from);
+        assert_ends_now(&entry);
+    }
+
+    #[test]
+    fn test_different_content_does_not_extend_last_entry() {
+        let last = last_entry();
+
+        // Each of them lacks at least the comment.
+        for string in &["coding:dlog +rust", "coding:dlog", "coding", "reading"] {
+            assert_eq!(new_fill(string).parse_entry(&last).unwrap().from, last.to, "{}", string);
+        }
+    }
+
+    #[test]
+    fn test_new_does_not_extend_last_entry() {
+        let last = last_entry();
+        let mut fill = new_fill("coding:dlog +rust");
+        fill.message = Some(String::from("comment"));
+        fill.new = true;
+
+        assert_eq!(fill.parse_entry(&last).unwrap().from, last.to);
+    }
+
+    #[test]
+    fn test_update_keeps_what_is_not_given() {
+        let last = last_entry();
+        let mut fill = new_fill("");
+        fill.update = true;
+        let entry = fill.parse_entry(&last).unwrap();
+
+        assert!(entry.content_equals(&last));
+        assert_eq!(entry.from, last.from);
+        assert_ends_now(&entry);
+    }
+
+    #[test]
+    fn test_update_replaces_what_is_given() {
+        let last = last_entry();
+        let mut fill = new_fill("reading +fun");
+        fill.update = true;
+        fill.message = Some(String::new());
+        fill.duration = Some(Duration::minutes(10));
+        let entry = fill.parse_entry(&last).unwrap();
+
+        assert_eq!(entry.activity, "reading");
+        assert_eq!(entry.project, "dlog");
+        assert_eq!(entry.tags, vec!["fun"]);
+        assert_eq!(entry.comment, "");
+        assert_eq!(entry.from, last.from);
+        assert_eq!(entry.to, last.from + Duration::minutes(10));
+    }
+
+    #[test]
+    fn test_completes_incomplete_entry() {
+        let last = incomplete_entry();
+        let entry = new_fill("reading").parse_entry(&last).unwrap();
+
+        assert_eq!(entry.from, last.from);
+        assert_ends_now(&entry);
+        assert_eq!(entry.activity, "reading");
+        assert!(entry.complete());
+    }
+
+    #[test]
+    fn test_completes_incomplete_entry_with_other_start() {
+        let mut fill = new_fill("reading");
+        fill.from = Some(now() - Duration::minutes(10));
+
+        assert_eq!(fill.parse_entry(&incomplete_entry()).unwrap().from, fill.from.unwrap());
+    }
+
+    #[test]
+    fn test_invalid_times() {
+        let invalid = "Invalid entry.";
+        let last = last_entry();
+
+        let mut ends_before_start = new_fill("reading");
+        ends_before_start.from = Some(now() - Duration::minutes(10));
+        ends_before_start.to = Some(now() - Duration::minutes(20));
+        assert!(ends_before_start.parse_entry(&last).unwrap_err().to_string().contains(invalid));
+
+        let mut starts_in_future = new_fill("reading");
+        starts_in_future.from = Some(now() + Duration::minutes(10));
+        assert!(starts_in_future.parse_entry(&last).unwrap_err().to_string().contains(invalid));
+
+        let mut ends_in_future = new_fill("reading");
+        ends_in_future.duration = Some(Duration::hours(3));
+        assert!(ends_in_future.parse_entry(&last).unwrap_err().to_string().contains(invalid));
+    }
+}

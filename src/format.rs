@@ -101,3 +101,94 @@ fn base_duration(duration: &Duration, largest_period: &TimePeriod, print_empty: 
 pub fn count(count: &u32) -> ColoredString {
     format!("{} entries", &count).bright_magenta()
 }
+
+#[cfg(test)]
+mod test {
+    use chrono::TimeZone;
+    use super::*;
+
+    fn plain(string: &ColoredString) -> String {
+        colored::control::set_override(false);
+        string.to_string()
+    }
+
+    fn short(seconds: i64, period: &TimePeriod) -> String {
+        plain(&duration(&Duration::seconds(seconds), period))
+    }
+
+    fn full(seconds: i64, period: &TimePeriod) -> String {
+        plain(&duration_full(&Duration::seconds(seconds), period))
+    }
+
+    #[test]
+    fn test_duration_days() {
+        assert_eq!(short(0, &TimePeriod::Days), "00s");
+        assert_eq!(short(59, &TimePeriod::Days), "59s");
+        assert_eq!(short(60, &TimePeriod::Days), "01m 00s");
+        assert_eq!(short(3599, &TimePeriod::Days), "59m 59s");
+        assert_eq!(short(3600, &TimePeriod::Days), "01h 00m 00s");
+        assert_eq!(short(86_399, &TimePeriod::Days), "23h 59m 59s");
+        assert_eq!(short(86_400, &TimePeriod::Days), "01d 00h 00m 00s");
+        assert_eq!(short(100 * 86_400 + 3661, &TimePeriod::Days), "100d 01h 01m 01s");
+    }
+
+    #[test]
+    fn test_duration_hours() {
+        assert_eq!(short(59, &TimePeriod::Hours), "59s");
+        assert_eq!(short(60, &TimePeriod::Hours), "01m 00s");
+        assert_eq!(short(86_400, &TimePeriod::Hours), "24h 00m 00s");
+        assert_eq!(short(132 * 3600, &TimePeriod::Hours), "132h 00m 00s");
+    }
+
+    #[test]
+    fn test_duration_minutes() {
+        assert_eq!(short(59, &TimePeriod::Minutes), "59s");
+        assert_eq!(short(7265, &TimePeriod::Minutes), "121m 05s");
+    }
+
+    #[test]
+    fn test_duration_seconds() {
+        assert_eq!(short(5, &TimePeriod::Seconds), "05s");
+        assert_eq!(short(3600, &TimePeriod::Seconds), "3600s");
+    }
+
+    #[test]
+    fn test_duration_negative() {
+        assert_eq!(short(-5, &TimePeriod::Days), "-05s");
+        assert_eq!(short(-90, &TimePeriod::Days), "-01m 30s");
+        assert_eq!(short(-3600, &TimePeriod::Days), "-01h 00m 00s");
+        assert_eq!(short(-90_061, &TimePeriod::Days), "-01d 01h 01m 01s");
+        assert_eq!(short(-90_061, &TimePeriod::Hours), "-25h 01m 01s");
+        assert_eq!(full(-90, &TimePeriod::Hours), "-00h 01m 30s");
+    }
+
+    #[test]
+    fn test_duration_full() {
+        assert_eq!(full(0, &TimePeriod::Days), "00d 00h 00m 00s");
+        assert_eq!(full(86_400, &TimePeriod::Days), "01d 00h 00m 00s");
+        assert_eq!(full(27 * 60, &TimePeriod::Hours), "00h 27m 00s");
+        assert_eq!(full(86_400, &TimePeriod::Hours), "24h 00m 00s");
+        assert_eq!(full(59, &TimePeriod::Minutes), "00m 59s");
+        assert_eq!(full(59, &TimePeriod::Seconds), "59s");
+    }
+
+    #[test]
+    fn test_count() {
+        assert_eq!(plain(&count(&0)), "0 entries");
+        assert_eq!(plain(&count(&3000)), "3000 entries");
+    }
+
+    #[test]
+    fn test_datetime_unset() {
+        assert_eq!(plain(&datetime(&Utc.timestamp(0, 0))), "the beginning of time");
+    }
+
+    #[test]
+    fn test_datetime_is_local() {
+        let date = Local.ymd(2020, 6, 3).and_hms(9, 5, 7).with_timezone(&Utc);
+
+        assert_eq!(plain(&time(&date)), "09:05:07");
+        assert_eq!(plain(&datetime_short(&date)), "2020-06-03 09:05:07");
+        assert_eq!(plain(&datetime(&date)), "Wednesday, 03 June 2020 at 09:05:07");
+    }
+}

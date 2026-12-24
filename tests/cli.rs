@@ -1,0 +1,497 @@
+//! Runs the built program the way a shell does, always with a temporary `DLOG_PATH`.
+
+use std::{fs, path::PathBuf, process::{Command, Output, Stdio}};
+use chrono::{Duration, Utc};
+use tempfile::TempDir;
+
+include!("syntax/cases.rs");
+
+/// A temporary data folder.
+struct Dlog {
+    folder: TempDir
+}
+
+/// The result of running dlog, without colors.
+#[derive(Debug)]
+struct Run {
+    stdout: String,
+    stderr: String
+}
+
+impl Dlog {
+    /// Creates an empty data folder.
+    fn new() -> Self {
+        Self { folder: tempfile::tempdir().unwrap() }
+    }
+
+    /// Creates a data folder with an entries file consisting of the given lines.
+    fn with_lines(lines: &[String]) -> Self {
+        let dlog = Self::new();
+        fs::write(dlog.path(), lines.concat()).unwrap();
+        dlog
+    }
+
+    /// Creates a data folder in which the last entry ended an hour ago.
+    fn with_last_entry() -> Self {
+        Self::with_lines(&[
+            line(180, 120, r#""breakfast","toast","food","""#),
+            line(120, 60, r#""shower","","","""#)
+        ])
+    }
+
+    fn path(&self) -> PathBuf {
+        self.folder.path().join("entries")
+    }
+
+    fn content(&self) -> String {
+        fs::read_to_string(self.path()).unwrap()
+    }
+
+    /// Gets the fields of the last line of the entries file.
+    fn last(&self) -> Vec<String> {
+        let mut reader = csv::ReaderBuilder::new().has_headers(false).from_path(self.path()).unwrap();
+        let record = reader.records().last().unwrap().unwrap();
+        record.iter().map(ToOwned::to_owned).collect()
+    }
+
+    fn command(&self, args: &[&str]) -> Command {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_dlog"));
+        command.args(args)
+            .env("DLOG_PATH", self.folder.path())
+            .env("TZ", "UTC")
+            .stdin(Stdio::null());
+        command
+    }
+
+    fn run(&self, args: &[&str]) -> Run {
+        Run::from(self.command(args).output().unwrap())
+    }
+
+    /// Runs dlog and asserts that it didn't print an error.
+    fn run_ok(&self, args: &[&str]) -> Run {
+        let run = self.run(args);
+        assert!(run.stderr.is_empty(), "{:?}: {:?}", args, run);
+        run
+    }
+}
+
+impl From<Output> for Run {
+    fn from(output: Output) -> Self {
+        Self {
+            stdout: without_colors(&String::from_utf8(output.stdout).unwrap()),
+            stderr: without_colors(&String::from_utf8(output.stderr).unwrap())
+        }
+    }
+}
+
+/// Removes the ANSI escape codes that set colors.
+fn without_colors(string: &str) -> String {
+    let mut segments = string.split("\u{1b}[");
+    let first = segments.next().unwrap().to_owned();
+
+    segments.fold(first, |acc, segment| acc + segment.splitn(2, 'm').nth(1).unwrap())
+}
+
+/// Creates a line of the entries file with times given in minutes before now.
+fn line(from: i64, to: i64, fields: &str) -> String {
+    let now = Utc::now();
+
+    format!("{},{},{}\n", (now - Duration::minutes(from)).timestamp(), (now - Duration::minutes(to)).timestamp(), fields)
+}
+
+/// Runs `dlog fill` with the given arguments and asserts which entry is stored.
+fn assert_filled(args: &[&str], activity: &str, project: &str, tags: &[&str], comment: &str) {
+    let dlog = Dlog::with_last_entry();
+    let before = dlog.content();
+    let mut all_args = vec!["fill"];
+    all_args.extend(args);
+    dlog.run_ok(&all_args);
+
+    assert!(dlog.content().starts_with(&before), "{:?} changed another entry", args);
+    assert_eq!(dlog.last()[2..], [activity, project, &tags.join(","), comment], "{:?}", args);
+}
+
+#[test]
+fn test_fill_syntax_example() {
+    assert_filled(
+        &["multi", "word", "activity:multi", "word", "project", "+multi", "word", "tag"],
+        "multi word activity", "multi word project", &["multi word tag"], ""
+    );
+}
+
+#[test]
+fn test_fill_syntax_cases_as_words() {
+    for (input, activity, project, tags) in SYNTAX_CASES {
+        assert_filled(&input.split_whitespace().collect::<Vec<_>>(), activity, project, tags, "");
+    }
+}
+
+#[test]
+fn test_fill_syntax_cases_as_one_argument() {
+    for (input, activity, project, tags) in SYNTAX_CASES {
+        assert_filled(&[input], activity, project, tags, "");
+    }
+}
+
+#[test]
+fn test_fill_syntax_combinations() {
+    for (input, activity, project, tags) in syntax_combinations() {
+        assert_filled(&input.split_whitespace().collect::<Vec<_>>(), activity, project, &tags, "");
+        assert_filled(&[&input], activity, project, &tags, "");
+    }
+}
+
+#[test]
+fn test_fill_syntax_without_activity() {
+    for (input, _, _, _) in SYNTAX_CASES_WITHOUT_ACTIVITY {
+        let dlog = Dlog::with_last_entry();
+        let before = dlog.content();
+        let mut args = vec!["fill"];
+        args.extend(input.split_whitespace());
+        let run = dlog.run(&args);
+
+        assert!(run.stderr.contains("Please specify at least an activity."), "{:?}: {:?}", input, run);
+        assert_eq!(dlog.content(), before);
+    }
+}
+
+#[test]
+fn test_fill_syntax_with_flags_in_any_place() {
+    let words = ["multi", "word", "activity:project", "+tag", "of", "words"];
+
+    for flags in &[vec!["-m", "a comment: +1"], vec!["--message", "a comment: +1"], vec!["--message=a comment: +1"], vec!["-ma comment: +1"]] {
+        for position in 0..=words.len() {
+            let mut args = words[..position].to_vec();
+            args.extend(flags);
+            args.extend(&words[position..]);
+
+            assert_filled(&args, "multi word activity", "project", &["tag of words"], "a comment: +1");
+        }
+    }
+}
+
+#[test]
+fn test_fill_syntax_with_several_flags_between_words() {
+    assert_filled(
+        &["-n", "multi", "--to", "1 minute ago", "word", "-m", "a comment", "activity:project", "-d", "5 minutes", "+tag"],
+        "multi word activity", "project", &["tag"], "a comment"
+    );
+}
+
+/// Creates entries that last 1, 2, 4, 8, and 16 minutes, so that a sum of durations
+/// tells which of them a filter let through.
+fn entries_to_filter() -> Dlog {
+    Dlog::with_lines(&[
+        line(100, 99, r#""multi word activity","multi word project","multi word tag","""#),
+        line(90, 88, r#""multi word activity","multi word project","rust","""#),
+        line(80, 76, r#""multi word activity","other","multi word tag,rust","a comment""#),
+        line(70, 62, r#""activity","multi word project","multi word tag","a comment""#),
+        line(60, 44, r#""activity","","","""#)
+    ])
+}
+
+const DURATIONS: [u32; 5] = [1, 2, 4, 8, 16];
+
+/// Filters and the sum of the durations of the entries that match them.
+const FILTERS: &[(&[&str], u32)] = &[
+    (&[], 31),
+    (&["multi", "word", "activity"], 7),
+    (&["multi word activity"], 7),
+    (&["activity"], 24),
+    (&["multi", "word", "activity:multi", "word", "project"], 3),
+    (&["multi", "word", "activity", ":", "multi", "word", "project"], 3),
+    (&["multi", "word", "activity:multi", "word", "project", "+multi", "word", "tag"], 1),
+    (&["multi", "word", "activity", "+multi", "word", "tag"], 5),
+    (&["multi", "word", "activity", "+rust", "+multi", "word", "tag"], 4),
+    (&[":multi", "word", "project"], 11),
+    (&[":other", "+rust"], 4),
+    (&["+rust"], 6),
+    (&["+", "rust"], 6),
+    (&["multi", "word", "-m", "comment", "activity"], 4),
+    (&["-s", "multi", "activity"], 8),
+    (&["-l", "2", "multi", "word", "activity"], 6),
+    (&["multi"], 0)
+];
+
+#[test]
+fn test_log_filters() {
+    let dlog = entries_to_filter();
+
+    for (filter, expected) in FILTERS {
+        let mut args = vec!["log", "-P"];
+        args.extend(*filter);
+        let stdout = dlog.run_ok(&args).stdout;
+        let sum: u32 = DURATIONS.iter().filter(|minutes| stdout.contains(&format!("(00h {:0>2}m 00s)", minutes))).sum();
+
+        assert_eq!(sum, *expected, "{:?}: {}", filter, stdout);
+    }
+}
+
+#[test]
+fn test_summary_filters() {
+    let dlog = entries_to_filter();
+
+    for (filter, expected) in FILTERS {
+        let mut args = vec!["summary", "-P"];
+        args.extend(*filter);
+        let expected = if *expected == 0 { String::from("00s") } else { format!("{:0>2}m 00s", expected) };
+
+        assert_eq!(total(&dlog.run_ok(&args).stdout, "Total time spent:"), expected, "{:?}", filter);
+    }
+}
+
+#[test]
+fn test_count_filters() {
+    let dlog = entries_to_filter();
+
+    for (filter, expected) in FILTERS {
+        let mut args = vec!["count", "-P"];
+        args.extend(*filter);
+
+        assert_eq!(total(&dlog.run_ok(&args).stdout, "Total number of entries:"), format!("{} entries", expected.count_ones()), "{:?}", filter);
+    }
+}
+
+/// Gets the rest of the line that starts with the given label.
+fn total<'a>(stdout: &'a str, label: &str) -> &'a str {
+    stdout.lines().find(|line| line.starts_with(label)).unwrap()[label.len()..].trim()
+}
+
+#[test]
+fn test_no_entries() {
+    let dlog = Dlog::new();
+
+    for command in &["log", "summary", "count"] {
+        assert_eq!(dlog.run_ok(&[command, "-P"]).stdout, "No entries yet!\n");
+    }
+
+    for args in &[vec!["fill", "coding"], vec!["remove", "-y"]] {
+        assert!(dlog.run(args).stderr.starts_with("error: No entries found."));
+    }
+
+    assert!(!dlog.path().exists());
+}
+
+#[test]
+fn test_start() {
+    let dlog = Dlog::new();
+    let before = Utc::now().timestamp();
+    let run = dlog.run_ok(&["start"]);
+
+    assert!(run.stdout.starts_with("Started new incomplete time entry today at "), "{:?}", run);
+    let entry = dlog.last();
+    assert!((before..=Utc::now().timestamp()).contains(&entry[0].parse().unwrap()));
+    assert_eq!(entry[1..], ["0", "", "", "", ""]);
+
+    let content = dlog.content();
+    assert!(dlog.run(&["start"]).stderr.contains("The last entry is incomplete."));
+    assert_eq!(dlog.content(), content);
+}
+
+#[test]
+fn test_start_keeps_entries() {
+    let dlog = Dlog::with_last_entry();
+    let before = dlog.content();
+    dlog.run_ok(&["start"]);
+
+    assert!(dlog.content().starts_with(&before));
+    assert_eq!(dlog.content().lines().count(), 3);
+}
+
+#[test]
+fn test_fill_completes_started_entry() {
+    let dlog = Dlog::with_lines(&[
+        line(120, 60, r#""shower","","","""#),
+        format!("{},0,\"\",\"\",\"\",\"\"\n", (Utc::now() - Duration::minutes(30)).timestamp())
+    ]);
+    let run = dlog.run_ok(&["fill", "coding:dlog", "+rust"]);
+
+    assert!(run.stdout.starts_with("Updated entry coding:dlog +rust from "), "{:?}", run);
+    assert_eq!(dlog.content().lines().count(), 2);
+    assert_eq!(dlog.last()[2..], ["coding", "dlog", "rust", ""]);
+}
+
+#[test]
+fn test_fill_output() {
+    let dlog = Dlog::with_last_entry();
+    let stdout = dlog.run_ok(&["fill", "coding:dlog", "+rust", "+tests", "-d", "10 minutes"]).stdout;
+
+    assert!(stdout.starts_with("Filled entry coding:dlog +rust +tests from "), "{}", stdout);
+    assert!(stdout.ends_with(" (10m 00s).\n"), "{}", stdout);
+}
+
+#[test]
+fn test_fill_merges_identical_entry() {
+    let dlog = Dlog::with_last_entry();
+    let from = dlog.last()[0].clone();
+    let run = dlog.run_ok(&["fill", "shower", "--to", "50 minutes ago"]);
+
+    assert!(run.stdout.starts_with("Updated entry shower from "), "{:?}", run);
+    assert_eq!(dlog.content().lines().count(), 2);
+    assert_eq!(dlog.last()[0], from);
+}
+
+#[test]
+fn test_fill_new_does_not_merge() {
+    let dlog = Dlog::with_last_entry();
+    let to = dlog.last()[1].clone();
+    let run = dlog.run_ok(&["fill", "-n", "shower"]);
+
+    assert!(run.stdout.starts_with("Filled entry shower from "), "{:?}", run);
+    assert_eq!(dlog.content().lines().count(), 3);
+    assert_eq!(dlog.last()[0], to);
+}
+
+#[test]
+fn test_fill_update() {
+    let dlog = Dlog::with_last_entry();
+    let from = dlog.last()[0].clone();
+    let run = dlog.run_ok(&["fill", "-u", ":bathroom", "-d", "50 minutes"]);
+
+    assert!(run.stdout.starts_with("Updated entry shower:bathroom from "), "{:?}", run);
+    assert!(run.stdout.ends_with("(50m 00s) [-10m 00s].\n"), "{:?}", run);
+    assert_eq!(dlog.content().lines().count(), 2);
+    assert_eq!(dlog.last()[0], from);
+}
+
+#[test]
+fn test_fill_refuses_invalid_input() {
+    let dlog = Dlog::with_last_entry();
+    let before = dlog.content();
+
+    for args in &[
+        vec!["fill", "coding", "--to", "3 hours ago"],
+        vec!["fill", "coding", "--from", "in 1 hour"],
+        vec!["fill", "coding", "--from", "nonsense"],
+        vec!["fill", "coding", "-d", "nonsense"],
+        vec!["fill", "coding", "-f", "30 minutes ago", "-t", "20 minutes ago", "-d", "10 minutes"]
+    ] {
+        assert!(dlog.run(args).stderr.contains("error"), "{:?}", args);
+        assert_eq!(dlog.content(), before);
+    }
+}
+
+#[test]
+fn test_log_output() {
+    let dlog = Dlog::with_lines(&[
+        String::from("1591170307,1591173907,\"coding\",\"dlog\",\"\",\"a comment\"\n"),
+        String::from("1591173907,1591174507,\"shower\",\"\",\"\",\"\"\n"),
+        String::from("1591256707,1591256767,\"reading\",\"\",\"\",\"\"\n")
+    ]);
+    let stdout = dlog.run_ok(&["log", "-P"]).stdout;
+    let lines: Vec<&str> = stdout.lines().filter(|line| !line.is_empty()).collect();
+
+    // The newest day comes first, but a day's entries are in chronological order.
+    assert_eq!(lines.len(), 5, "{}", stdout);
+    assert_eq!(lines[0], "Thursday, 4 June 2020");
+    assert!(lines[1].starts_with("    07:45:07 to 07:46:07 (00h 01m 00s)") && lines[1].contains(" reading "), "{}", stdout);
+    assert_eq!(lines[2], "Wednesday, 3 June 2020");
+    assert!(lines[3].starts_with("    07:45:07 to 08:45:07 (01h 00m 00s)") && lines[3].contains(" coding:dlog "), "{}", stdout);
+    assert!(lines[4].starts_with("    08:45:07 to 08:55:07 (00h 10m 00s)") && lines[4].contains(" shower "), "{}", stdout);
+
+    assert!(!stdout.contains("a comment"));
+    assert!(dlog.run_ok(&["log", "-P", "--comments"]).stdout.contains("\n      a comment\n"));
+}
+
+#[test]
+fn test_log_from_and_to() {
+    let dlog = entries_to_filter();
+    let stdout = dlog.run_ok(&["log", "-P", "--from", "85 minutes ago", "--to", "65 minutes ago"]).stdout;
+
+    assert_eq!(stdout.matches(" to ").count(), 2, "{}", stdout);
+    assert!(stdout.contains("(00h 04m 00s)") && stdout.contains("(00h 08m 00s)"), "{}", stdout);
+}
+
+#[test]
+fn test_summary_output() {
+    let stdout = entries_to_filter().run_ok(&["summary", "-P"]).stdout;
+    let lines: Vec<Vec<&str>> = stdout.lines().map(|line| line.split("  ").map(str::trim).filter(|x| !x.is_empty()).collect()).collect();
+
+    for expected in &[
+        vec!["Activities:"],
+        vec!["activity", "24m 00s"],
+        vec!["multi word activity", "07m 00s"],
+        vec!["activity:multi word project", "08m 00s"],
+        vec!["multi word activity:other", "04m 00s"],
+        vec!["Projects:"],
+        vec!["multi word project", "11m 00s"],
+        vec!["Tags:"],
+        vec!["multi word tag", "13m 00s"],
+        vec!["rust", "06m 00s"]
+    ] {
+        assert!(lines.contains(expected), "{:?} in {}", expected, stdout);
+    }
+}
+
+#[test]
+fn test_summary_hours() {
+    let dlog = Dlog::with_lines(&[line(3000, 1500, r#""sleeping","","","""#)]);
+
+    assert_eq!(total(&dlog.run_ok(&["summary", "-P"]).stdout, "Total time spent:"), "01d 01h 00m 00s");
+    assert_eq!(total(&dlog.run_ok(&["summary", "-P", "-h"]).stdout, "Total time spent:"), "25h 00m 00s");
+}
+
+#[test]
+fn test_count_output() {
+    let stdout = entries_to_filter().run_ok(&["count", "-P"]).stdout;
+    let lines: Vec<Vec<&str>> = stdout.lines().map(|line| line.split("  ").map(str::trim).filter(|x| !x.is_empty()).collect()).collect();
+
+    for expected in &[
+        vec!["multi word activity", "3 entries"],
+        vec!["activity", "2 entries"],
+        vec!["multi word activity:multi word project", "2 entries"],
+        vec!["multi word tag", "3 entries"]
+    ] {
+        assert!(lines.contains(expected), "{:?} in {}", expected, stdout);
+    }
+}
+
+#[test]
+fn test_time_frames() {
+    let dlog = Dlog::with_lines(&[
+        line(500 * 1440, 500 * 1440 - 1, r#""ancient","","","""#),
+        line(100 * 1440, 100 * 1440 - 2, r#""old","","","""#),
+        line(20 * 1440, 20 * 1440 - 4, r#""recent","","","""#),
+        line(3 * 1440, 3 * 1440 - 8, r#""new","","","""#)
+    ]);
+
+    for (args, minutes, count) in &[(vec![], 12, 2), (vec!["-w"], 8, 1), (vec!["-y"], 14, 3), (vec!["-a"], 15, 4)] {
+        let mut summary = vec!["summary", "-P"];
+        summary.extend(args);
+        assert_eq!(total(&dlog.run_ok(&summary).stdout, "Total time spent:"), format!("{:0>2}m 00s", minutes));
+
+        let mut counted = vec!["count", "-P"];
+        counted.extend(args);
+        assert_eq!(total(&dlog.run_ok(&counted).stdout, "Total number of entries:"), format!("{} entries", count));
+    }
+}
+
+#[test]
+fn test_remove() {
+    let dlog = Dlog::with_last_entry();
+    let first = dlog.content().lines().next().unwrap().to_owned();
+    let run = dlog.run_ok(&["remove", "-y"]);
+
+    assert!(run.stdout.starts_with("Removed entry shower from "), "{:?}", run);
+    assert_eq!(dlog.content(), first + "\n");
+}
+
+#[test]
+fn test_remove_asks_first() {
+    let dlog = Dlog::with_last_entry();
+    let before = dlog.content();
+    // There is nothing to read from the standard input, which counts as a no.
+    let run = dlog.run_ok(&["remove"]);
+
+    assert!(run.stdout.starts_with("Do you want to remove entry shower from "), "{:?}", run);
+    assert!(run.stdout.ends_with("(y/n) No entry removed.\n"), "{:?}", run);
+    assert_eq!(dlog.content(), before);
+}
+
+#[test]
+fn test_generate_completions() {
+    for shell in &["bash", "zsh", "fish", "powershell", "elvish"] {
+        let stdout = Dlog::new().run_ok(&["generate-completions", shell]).stdout;
+        assert!(stdout.contains("dlog") && stdout.contains("no-pager"), "{}", shell);
+    }
+}

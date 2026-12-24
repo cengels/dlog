@@ -28,3 +28,4 @@ num-traits = "0.2"
 
 [dev-dependencies]
 proptest = "0.10.1"
+tempfile = "3"

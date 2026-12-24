@@ -162,3 +162,162 @@ impl Count {
         statistics.print(|count| format::count(count));
     }
 }
+
+
+#[cfg(test)]
+mod test {
+    use super::*;
+    use crate::test;
+
+    fn new_count() -> Count {
+        Count {
+            // From May 1, 2012 to May 12, 2012
+            from: Utc.timestamp_opt(1335826800, 0).earliest(),
+            to: Utc.timestamp_opt(1336777199, 0).earliest(),
+            all: false,
+            week: false,
+            year: false,
+            day: false,
+            string: None,
+            message: None,
+            limit: 0,
+            no_pager: false,
+            activity_project_tags: Vec::new()
+        }
+    }
+
+    fn new_count_all() -> Count {
+        Count { from: None, to: None, all: true, ..new_count() }
+    }
+
+    /// Creates a map in which each of the names was counted once.
+    fn once(names: &[&str]) -> HashMap<String, u32> {
+        names.iter().map(|name| (String::from(*name), 1)).collect()
+    }
+
+    #[test]
+    fn test_empty_period() {
+        let mut count = new_count();
+        count.to = Some(Utc.timestamp(1322376000, 0));
+        count.from = Some(count.to.unwrap() - Duration::days(4));
+
+        assert_eq!(count.collect_statistics(&test::read_test_entries()), Statistics::<u32>::new());
+    }
+
+    #[test]
+    fn test_default_args() {
+        let expected = Statistics {
+            total: 2,
+            activities: once(&["orci vehicula", "erat tortor"]),
+            activities_projects: once(&["orci vehicula:cursus urna", "erat tortor:ac"]),
+            projects: once(&["cursus urna", "ac"]),
+            tags: once(&["in", "habitasse", "hac", "metus", "ut", "sapien"])
+        };
+
+        assert_eq!(expected, new_count().collect_statistics(&test::read_test_entries()));
+    }
+
+    #[test]
+    fn test_string() {
+        let expected = Statistics {
+            total: 1,
+            activities: once(&["orci vehicula"]),
+            activities_projects: once(&["orci vehicula:cursus urna"]),
+            projects: once(&["cursus urna"]),
+            tags: once(&["in", "habitasse", "hac"])
+        };
+
+        let mut count = new_count();
+        count.string = Some(String::from("ass"));
+
+        assert_eq!(expected, count.collect_statistics(&test::read_test_entries()));
+    }
+
+    #[test]
+    fn test_comment() {
+        let expected = Statistics {
+            total: 1,
+            activities: once(&["erat tortor"]),
+            activities_projects: once(&["erat tortor:ac"]),
+            projects: once(&["ac"]),
+            tags: once(&["metus", "ut", "sapien"])
+        };
+
+        let mut count = new_count();
+        count.message = Some(String::from("curae"));
+
+        assert_eq!(expected, count.collect_statistics(&test::read_test_entries()));
+    }
+
+    #[test]
+    fn test_limit() {
+        let mut count = new_count_all();
+        count.limit = 5;
+
+        assert_eq!(count.collect_statistics(&test::read_test_entries()).total, 5);
+    }
+
+    #[test]
+    fn test_activity() {
+        let mut count = new_count_all();
+        count.activity_project_tags = vec![String::from("mauris")];
+
+        let stats = count.collect_statistics(&test::read_test_entries());
+
+        assert_eq!(stats.total, 15);
+        assert_eq!(stats.activities.len(), 1);
+        assert_eq!(stats.activities["mauris"], 15);
+        assert_eq!(stats.activities_projects.len(), 13);
+        assert!(stats.activities_projects.keys().all(|key| key.starts_with("mauris:")));
+        assert_eq!(stats.tags.len(), 22);
+    }
+
+    #[test]
+    fn test_activity_project() {
+        let mut count = new_count_all();
+        count.activity_project_tags = vec![String::from("eu"), String::from("interdum:nullam")];
+
+        let expected = Statistics {
+            total: 1,
+            activities: once(&["eu interdum"]),
+            activities_projects: once(&["eu interdum:nullam"]),
+            projects: once(&["nullam"]),
+            tags: HashMap::new()
+        };
+
+        assert_eq!(expected, count.collect_statistics(&test::read_test_entries()));
+    }
+
+    #[test]
+    fn test_tags() {
+        let mut count = new_count_all();
+        count.activity_project_tags = vec![String::from("+mollis"), String::from("+ut")];
+
+        let expected = Statistics {
+            total: 1,
+            activities: once(&["platea"]),
+            activities_projects: once(&["platea:amet turpis"]),
+            projects: once(&["amet turpis"]),
+            tags: once(&["quisque", "ut", "molestie", "lorem", "mollis"])
+        };
+
+        assert_eq!(expected, count.collect_statistics(&test::read_test_entries()));
+    }
+
+    #[test]
+    fn test_all() {
+        let stats = new_count_all().collect_statistics(&test::read_test_entries());
+
+        assert_eq!(stats.total, 3000);
+        assert_eq!(stats.activities.len(), 840);
+        assert_eq!(stats.activities.values().sum::<u32>(), 3000);
+        assert_eq!(stats.activities_projects.len(), 2064);
+        assert_eq!(stats.projects.len(), 703);
+        assert_eq!(stats.projects["felis ut"], 1);
+        assert_eq!(stats.projects["morbi porttitor"], 1);
+        assert_eq!(stats.tags.len(), 168);
+        assert_eq!(stats.tags["pellentesque"], 48);
+        assert_eq!(stats.tags["sem"], 43);
+        assert_eq!(stats.tags["mollis"], 4);
+    }
+}

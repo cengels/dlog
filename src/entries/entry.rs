@@ -352,4 +352,195 @@ mod test {
         
         assert!(!entry1.content_equals(&entry2));
     }
+
+    include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/syntax/cases.rs"));
+
+    fn assert_parsed(input: &str, activity: &str, project: &str, tags: &[&str]) {
+        let core: EntryCore = input.parse().unwrap();
+
+        assert_eq!(core.activity, activity, "activity of {:?}", input);
+        assert_eq!(core.project, project, "project of {:?}", input);
+        assert_eq!(core.tags, tags, "tags of {:?}", input);
+    }
+
+    #[test]
+    fn test_syntax_cases() {
+        for (input, activity, project, tags) in SYNTAX_CASES.iter().chain(SYNTAX_CASES_WITHOUT_ACTIVITY) {
+            assert_parsed(input, activity, project, tags);
+        }
+    }
+
+    #[test]
+    fn test_syntax_keeps_repeated_spaces_in_names() {
+        // Only quoted input can contain them: the shell removes them between unquoted words.
+        assert_parsed("multi  word:my   project  +a  tag", "multi  word", "my   project", &["a  tag"]);
+    }
+
+    #[test]
+    fn test_syntax_combinations() {
+        for (input, activity, project, tags) in syntax_combinations() {
+            assert_parsed(&input, activity, project, &tags);
+        }
+    }
+
+    proptest! {
+        #[test]
+        fn test_syntax_words(
+            activity in words(),
+            project in proptest::option::of(words()),
+            tags in proptest::collection::vec(words(), 0..4)
+        ) {
+            let mut input = activity.clone();
+
+            if let Some(project) = &project {
+                input = format!("{}:{}", input, project);
+            }
+
+            for tag in &tags {
+                input = format!("{} +{}", input, tag);
+            }
+
+            let core: EntryCore = input.parse().unwrap();
+
+            prop_assert_eq!(core.activity, activity);
+            prop_assert_eq!(core.project, project.unwrap_or_default());
+            prop_assert_eq!(core.tags, tags);
+        }
+    }
+
+    /// Generates one to three words without any separators.
+    fn words() -> impl Strategy<Value = String> {
+        proptest::collection::vec(r"[^\s\pC:+]+", 1..4).prop_map(|words| words.join(" "))
+    }
+
+    fn assert_filtered(expected: bool, input: &str, string: Option<&str>, comment: Option<&str>) {
+        let entry = generate_entry("2020-12-12T08:05:00+00:00", "2020-12-12T16:02:00+00:00");
+        let actual = entry.is_filtered(&input.parse().unwrap(), &string.map(String::from), &comment.map(String::from));
+
+        assert_eq!(actual, expected, "input {:?}, string {:?}, comment {:?}", input, string, comment);
+    }
+
+    #[test]
+    fn test_is_filtered_by_nothing() {
+        assert_filtered(false, "", None, None);
+    }
+
+    #[test]
+    fn test_is_filtered_by_activity_project_tags() {
+        for input in &["activity", "activity:project", ":project", "+tag1", "+tag2", "+tag2 +tag1", "activity:project +tag1 +tag2"] {
+            assert_filtered(false, input, None, None);
+        }
+
+        // Only whole names match.
+        for input in &["activ", "Activity", "activity:other", ":proj", "+tag", "+tag1 +tag3", "other:project +tag1", "activity +other"] {
+            assert_filtered(true, input, None, None);
+        }
+    }
+
+    #[test]
+    fn test_is_filtered_by_string() {
+        for string in &["", "activ", "proj", "tag1", "is a comm"] {
+            assert_filtered(false, "", Some(string), None);
+        }
+
+        for string in &["other", "ACTIVITY", "activity:project", "tag1,tag2"] {
+            assert_filtered(true, "", Some(string), None);
+        }
+    }
+
+    #[test]
+    fn test_is_filtered_by_comment() {
+        assert_filtered(false, "", None, Some("a comment"));
+        assert_filtered(true, "", None, Some("activity"));
+    }
+
+    #[test]
+    fn test_is_filtered_by_all_criteria() {
+        assert_filtered(false, "activity +tag1", Some("proj"), Some("comment"));
+        assert_filtered(true, "other +tag1", Some("proj"), Some("comment"));
+        assert_filtered(true, "activity +tag1", Some("other"), Some("comment"));
+        assert_filtered(true, "activity +tag1", Some("proj"), Some("other"));
+    }
+
+    #[test]
+    fn test_valid_times() {
+        let mut entry = generate_entry("2020-12-12T08:05:00+00:00", "2020-12-12T08:05:00+00:00");
+        assert!(entry.valid() && entry.complete());
+
+        entry.to = Utc.timestamp(0, 0);
+        assert!(entry.valid() && !entry.complete());
+
+        entry.from = Utc::now() + Duration::hours(1);
+        assert!(!entry.valid() && !entry.complete());
+    }
+
+    #[test]
+    fn test_complete_needs_activity() {
+        let mut entry = generate_entry("2020-12-12T08:05:00+00:00", "2020-12-12T16:02:00+00:00");
+        assert!(entry.complete());
+
+        entry.activity = String::new();
+        assert!(entry.valid() && !entry.complete());
+    }
+
+    #[test]
+    fn test_duration() {
+        let mut entry = generate_entry("2020-12-12T08:05:00+00:00", "2020-12-13T08:06:01+00:00");
+        assert_eq!(entry.duration(), Duration::seconds(86_461));
+
+        entry.to = Utc.timestamp(0, 0);
+        assert_eq!(entry.duration(), Duration::zero());
+
+        entry.to = entry.from - Duration::hours(1);
+        assert_eq!(entry.duration(), Duration::zero());
+    }
+
+    #[test]
+    fn test_null() {
+        let null = Entry {
+            from: Utc.timestamp(0, 0),
+            to: Utc.timestamp(0, 0),
+            activity: String::new(),
+            project: String::new(),
+            tags: Vec::new(),
+            comment: String::new()
+        };
+
+        assert!(null.null());
+        assert!(!Entry::new().null());
+        assert!(!Entry { to: Utc.timestamp(1, 0), ..null.clone() }.null());
+        assert!(!Entry { activity: String::from("a"), ..null.clone() }.null());
+        assert!(!Entry { project: String::from("a"), ..null.clone() }.null());
+        assert!(!Entry { tags: vec![String::from("a")], ..null.clone() }.null());
+        assert!(!Entry { comment: String::from("a"), ..null }.null());
+    }
+
+    #[test]
+    fn test_content_equals_per_field() {
+        let entry = generate_entry("2020-12-12T08:05:00+00:00", "2020-12-12T16:02:00+00:00");
+        let other = String::from("other");
+
+        assert!(entry.content_equals(&Entry { from: Utc.timestamp(1, 0), to: Utc.timestamp(2, 0), ..entry.clone() }));
+        assert!(!entry.content_equals(&Entry { activity: other.clone(), ..entry.clone() }));
+        assert!(!entry.content_equals(&Entry { project: other.clone(), ..entry.clone() }));
+        assert!(!entry.content_equals(&Entry { tags: vec![other.clone()], ..entry.clone() }));
+        assert!(!entry.content_equals(&Entry { tags: vec![String::from("tag2"), String::from("tag1")], ..entry.clone() }));
+        assert!(!entry.content_equals(&Entry { comment: other, ..entry.clone() }));
+    }
+
+    #[test]
+    fn test_tags_serialization() {
+        for (tags, field) in &[(vec![], r#""""#), (vec!["one"], r#""one""#), (vec!["one", "multi word", "c++"], r#""one,multi word,c++""#)] {
+            let mut entry = generate_entry("1970-01-01T00:00:01+00:00", "1970-01-01T00:00:02+00:00");
+            entry.tags = tags.iter().map(|tag| String::from(*tag)).collect();
+
+            let mut writer = csv::WriterBuilder::new().has_headers(false).quote_style(csv::QuoteStyle::NonNumeric).from_writer(Vec::new());
+            writer.serialize(&entry).unwrap();
+            let line = String::from_utf8(writer.into_inner().unwrap()).unwrap();
+            assert_eq!(line, format!("1,2,\"activity\",\"project\",{},\"This is a comment.\"\n", field));
+
+            let mut reader = csv::ReaderBuilder::new().has_headers(false).from_reader(line.as_bytes());
+            assert_eq!(reader.deserialize::<Entry>().next().unwrap().unwrap(), entry);
+        }
+    }
 }
