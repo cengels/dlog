@@ -143,14 +143,18 @@ pub fn updated(entry: &Entry, previous: &Entry) -> String {
 const ACTIVITY_WIDTH: usize = 38;
 /// The width of a duration in brackets, as in "(00h 10m 00s)".
 const DURATION_WIDTH: usize = 13;
-/// The width of "00:00:00 to 00:00:00 ".
+/// The width of "00:00:00 to 00:00:00 ". It is wider if the end has a date.
 const TIMES_WIDTH: usize = 21;
 
 /// Formats the entry as a row of a list, as differently colored parts.
 pub fn entry_row(entry: &Entry) -> Vec<ColoredString> {
     let names = names(entry);
     let names_width = parts_width(&names);
-    let padding = " ".repeat(1 + ACTIVITY_WIDTH.saturating_sub(names_width));
+    // The activity and project end in the same column, even if the times or the duration are wider.
+    let padding = |width: usize| {
+        let end = TIMES_WIDTH + DURATION_WIDTH + 1 + ACTIVITY_WIDTH;
+        plain(&" ".repeat(end.saturating_sub(width + names_width).max(1)))
+    };
     let start = time(&entry.from);
 
     if entry.is_incomplete() {
@@ -159,7 +163,7 @@ pub fn entry_row(entry: &Entry) -> Vec<ColoredString> {
 
         if names_width > 0 || !entry.tags.is_empty() {
             row.push(plain(&" ".repeat(DURATION_WIDTH - "incomplete".len())));
-            row.push(plain(&padding));
+            row.push(padding(TIMES_WIDTH + DURATION_WIDTH));
             row.extend(names_and_tags(entry));
         }
 
@@ -167,7 +171,8 @@ pub fn entry_row(entry: &Entry) -> Vec<ColoredString> {
     }
 
     let duration = duration_full(&entry.duration(), &TimePeriod::Hours);
-    let mut row = vec![start, plain(" to "), end(entry), plain(" ("), duration, plain(")"), plain(&padding)];
+    let mut row = vec![start, plain(" to "), end(entry), plain(" ("), duration, plain(")")];
+    row.push(padding(parts_width(&row)));
     row.extend(names_and_tags(entry));
 
     row
@@ -374,7 +379,10 @@ mod test {
             (5608, "lunch", "08:58:12 to 10:31:40 (01h 33m 28s)                                  lunch"),
             // Each of these characters takes two columns.
             (5608, "日本語:学 +tag", "08:58:12 to 10:31:40 (01h 33m 28s)                              日本語:学 +tag"),
-            (60_000, "reading:the count of monte cristo", "08:58:12 to 2020-06-04 01:38:12 (16h 40m 00s)      reading:the count of monte cristo"),
+            // The date takes its place from the gap.
+            (60_000, "reading:book +tag", "08:58:12 to 2020-06-04 01:38:12 (16h 40m 00s)                reading:book +tag"),
+            (60_000, "reading:the count of monte cristo", "08:58:12 to 2020-06-04 01:38:12 (16h 40m 00s) reading:the count of monte cristo"),
+            (360_000, "lunch", "08:58:12 to 2020-06-07 12:58:12 (100h 00m 00s)                      lunch"),
             (5608, "an activity that is much longer than the column +tag", "08:58:12 to 10:31:40 (01h 33m 28s) an activity that is much longer than the column +tag")
         ] {
             assert_eq!(row(&new_entry(from, *seconds, core)), *expected);

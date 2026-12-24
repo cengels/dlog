@@ -343,7 +343,7 @@ mod test {
         "    09:01:00 to 09:47:31 (00h 46m 31s)                                 emails",
         "    09:47:31 to 12:30:18 (02h 42m 47s)                        coding:ceridian +flutter +windows +time tracking module +ffi",
         "    13:10:00 to 17:55:42 (04h 45m 42s)            work:customer documentation +writing",
-        "    22:15:00 to 2020-12-23 00:40:12 (02h 25m 12s)      reading:the count of monte cristo",
+        "    22:15:00 to 2020-12-23 00:40:12 (02h 25m 12s) reading:the count of monte cristo",
         "",
         "Monday, 21 December 2020",
         "",

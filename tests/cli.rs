@@ -1086,6 +1086,24 @@ fn test_last() {
     assert_eq!(dlog.run_ok(&["last", "-P"]).stdout, stdout);
 }
 
+#[cfg(unix)]
+#[test]
+fn test_names_are_aligned_after_midnight() {
+    let dlog = Dlog::with_lines(&[
+        // From September 13, 12:26:40 to 12:27:40, and from 23:00:00 to 01:00:00
+        String::from("1600000000,1600000060,\"coding\",\"dlog\",\"\",\"\"\n"),
+        String::from("1600038000,1600045200,\"reading\",\"book\",\"\",\"\"\n")
+    ]);
+
+    for command in &["log", "last"] {
+        let stdout = dlog.run_ok(&[command, "-P"]).stdout;
+        let end = |name: &str| stdout.lines().find_map(|line| line.find(name)).unwrap() + name.len();
+
+        assert!(stdout.contains("23:00:00 to 2020-09-14 01:00:00"), "{}", stdout);
+        assert_eq!(end("coding:dlog"), end("reading:book"), "{}", stdout);
+    }
+}
+
 #[test]
 fn test_log_shows_incomplete_entry() {
     let dlog = Dlog::new();

@@ -67,6 +67,8 @@ if you wish to upgrade.
   date
 - **Fixed**: redirected output contained color codes, and `NO_COLOR` was ignored
 - **Fixed**: `dlog log --comments` indented only the first line of a comment
+- **Fixed**: `dlog log` didn't align the activity and project of an entry that
+  ended on another day
 - **Fixed**: `dlog count` printed `1 entries`
 - **Fixed**: `dlog remove` refused to remove the oldest entry, and crashed if the
   number was larger than the number of entries
