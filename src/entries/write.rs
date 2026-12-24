@@ -9,17 +9,24 @@ pub fn rewrite(entries: &[Entry]) -> Result<(), std::io::Error> {
 }
 
 pub fn write_into(path: &PathBuf, tmp_path: &PathBuf, entries: &[Entry]) -> Result<(), std::io::Error> {
+    std::fs::write(&tmp_path, to_csv(entries))?;
+    std::fs::rename(&tmp_path, &path)
+}
+
+/// Creates the text of an entries file in standard CSV.
+pub fn to_csv(entries: &[Entry]) -> String {
     let mut writer = csv::WriterBuilder::new()
         .has_headers(false)
-        .double_quote(false)
         .quote_style(csv::QuoteStyle::NonNumeric)
-        .from_path(&tmp_path)?;
+        .from_writer(Vec::new());
 
     for entry in entries {
-        writer.serialize(entry)?;
+        writer.serialize(entry).expect("an entry can always be written to memory");
     }
 
-    std::fs::rename(&tmp_path, &path)
+    let bytes = writer.into_inner().expect("a memory buffer can always be flushed");
+
+    String::from_utf8(bytes).expect("entries consist of UTF-8 text")
 }
 
 #[cfg(test)]

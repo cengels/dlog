@@ -1,6 +1,6 @@
 use std::{convert::Infallible, fmt::Display, str::FromStr};
 use colored::Colorize;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use chrono::{DateTime, Duration, TimeZone, Timelike, Utc, serde::ts_seconds};
 
 use crate::format;
@@ -54,7 +54,7 @@ impl FromStr for EntryCore {
     }
 }
 
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
 pub struct Entry {
     /// A POSIX time point defining the start of the time entry.
     #[serde(with = "ts_seconds")]
@@ -235,24 +235,12 @@ impl Display for Entry {
 }
 
 mod vector_format {
-    use serde::{Deserialize, Deserializer, Serializer};
+    use serde::Serializer;
 
     pub fn serialize<S>(vector: &[String], serializer: S) -> Result<S::Ok, S::Error>
       where S: Serializer
     {
         serializer.serialize_str(&vector.join(","))
-    }
-
-    pub fn deserialize<'de, D>(deserializer: D) -> Result<Vec<String>, D::Error>
-      where D: Deserializer<'de>,
-    {
-        let s = String::deserialize(deserializer)?;
-
-        if s.is_empty() {
-            Ok(Vec::<String>::new())
-        } else {
-            Ok(s.split(',').map(ToOwned::to_owned).collect::<Vec<String>>())
-        }
     }
 }
 
@@ -260,7 +248,7 @@ mod vector_format {
 mod test {
     use proptest::prelude::*;
     use super::*;
-    use crate::test;
+    use crate::{entries::{parse, to_csv}, test};
 
     #[test]
     fn test_new() {
@@ -534,13 +522,9 @@ mod test {
             let mut entry = generate_entry("1970-01-01T00:00:01+00:00", "1970-01-01T00:00:02+00:00");
             entry.tags = tags.iter().map(|tag| String::from(*tag)).collect();
 
-            let mut writer = csv::WriterBuilder::new().has_headers(false).quote_style(csv::QuoteStyle::NonNumeric).from_writer(Vec::new());
-            writer.serialize(&entry).unwrap();
-            let line = String::from_utf8(writer.into_inner().unwrap()).unwrap();
+            let line = to_csv(&[entry.clone()]);
             assert_eq!(line, format!("1,2,\"activity\",\"project\",{},\"This is a comment.\"\n", field));
-
-            let mut reader = csv::ReaderBuilder::new().has_headers(false).from_reader(line.as_bytes());
-            assert_eq!(reader.deserialize::<Entry>().next().unwrap().unwrap(), entry);
+            assert_eq!(parse(&line).unwrap().entries, vec![entry]);
         }
     }
 }

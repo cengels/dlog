@@ -17,6 +17,10 @@ if you wish to upgrade.
   `12h 00m 05s` stays as-is)
 - **Changed**: `dlog` now exits with code 2 if the arguments are wrong and with
   code 1 on any other error (previously, most errors exited with code 0)
+- **Changed**: quotes in the `entries` file are now written as `""`, as in
+  standard CSV, instead of `\"`. Existing files stay readable
+- **Fixed**: text with quotes, or with a backslash at its end, damaged the
+  `entries` file
 
 ## [0.1.2](https://github.com/cengels/dlog/compare/v0.1.1...v0.1.2) - 2021-04-23
 
