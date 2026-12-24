@@ -1,11 +1,17 @@
 use chrono::Duration;
 use clap::Args;
 use super::Subcommand;
-use crate::{cli_error::CliError, entries::{Entry, EntryCore}, errors::Error, files, filter::EntryFilter, format, input::{self, parse_duration}, operations};
+use crate::{cli_error::CliError, entries::{Entry, EntryCore}, errors::Error, files, filter::EntryFilter, format, input::{self, parse_duration}, operations, tui};
 
 /// Changes a past entry.
 ///
+/// Without an index, opens a list of the entries, optionally filtered, to select one and edit
+/// it. With an index but without a change, opens the form of that entry.
+///
 /// EXAMPLES:
+///     dlog update                           opens the list of all entries
+///     dlog update coding:dlog               opens the list of the entries with these names
+///     dlog update -5                        opens the form of the fifth-to-last entry
 ///     dlog update -1 coding:dlog +rust      changes the names and tags of the last entry
 ///     dlog update -5 --to 10:30             changes the end of the fifth-to-last entry
 ///     dlog update -2 -m ""                  removes the comment of the second-to-last entry
@@ -28,7 +34,10 @@ pub struct Update {
     filter: EntryFilter,
     /// The new duration of the entry. Changes the end, or the start if --to is specified as well.
     #[arg(short = 'd', long, value_parser = parse_duration)]
-    duration: Option<Duration>
+    duration: Option<Duration>,
+    /// Shows comments as well. Not allowed with an index.
+    #[arg(short, long)]
+    comments: bool
 }
 
 impl Subcommand for Update {
@@ -37,19 +46,39 @@ impl Subcommand for Update {
         let index = words.first().and_then(|word| input::parse_index(word, "update")).transpose()?;
 
         if let Some(index) = index {
-            if self.filter.string.is_some() || self.filter.limit != 0 {
-                return Err(CliError::usage("--string and --limit can't be used together with an index."));
+            if self.filter.string.is_some() || self.filter.limit != 0 || self.comments {
+                return Err(CliError::usage("--string, --limit and --comments can't be used together with an index."));
             }
 
             if words.len() > 1 || self.has_edit_flags() {
-                return self.update(index, &words[1..].join(" "));
+                self.update(index, &words[1..].join(" "))
+            } else {
+                open_form(index)
             }
         } else if self.duration.is_some() {
-            return Err(CliError::usage("--duration can only be used together with an index."));
+            Err(CliError::usage("--duration can only be used together with an index."))
+        } else {
+            tui::run_list(&files::store()?, &self.filter, self.comments)
         }
-
-        Err(CliError::usage("Please specify the index of an entry and what to change."))
     }
+}
+
+/// Opens the form of the entry with the given index, counted from the end, and prints the result.
+fn open_form(index_from_end: usize) -> Result<(), CliError> {
+    let store = files::store()?;
+    let entries = store.read()?;
+
+    if entries.is_empty() {
+        return Err(Error::NoEntry.into());
+    }
+
+    let index = input::resolve_index(index_from_end, entries.len())?;
+
+    if let Some(entry) = tui::run_form(&store, &entries[index])? {
+        println!("{}", format::updated(&entry, &entries[index]));
+    }
+
+    Ok(())
 }
 
 impl Update {

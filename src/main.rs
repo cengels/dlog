@@ -22,6 +22,7 @@ mod format;
 mod input;
 mod json;
 mod pager;
+mod tui;
 
 #[cfg(test)]
 mod test;

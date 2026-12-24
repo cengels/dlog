@@ -3,6 +3,7 @@ name = "dlog"
 version = "0.1.2"
 authors = ["cengels <cengels@tuta.io>"]
 edition = "2018"
+rust-version = "1.88"
 description = "A command line utility to efficiently track where you spend your time."
 repository = "https://github.com/cengels/dlog"
 license-file = "LICENSE"
@@ -33,6 +34,7 @@ chrono = { version = "0.4", features = ["serde"] }
 dirs = "3.0.1"
 colored = "2.0.0"
 num-traits = "0.2"
+ratatui = { version = "0.30", default-features = false, features = ["crossterm", "layout-cache"] }
 
 [dev-dependencies]
 proptest = "0.10.1"

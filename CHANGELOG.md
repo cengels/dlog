@@ -30,9 +30,10 @@ if you wish to upgrade.
 - **Changed**: entries are kept sorted by their start
 - **Added**: subcommand `dlog last`, which lists only the last entry of each
   activity and project, or of each activity, project and tags with `--tags`
-- **Added**: subcommand `dlog update`, which changes a past entry: `dlog update -5
-  <edit>` changes the fifth-to-last entry, where `<edit>` has the syntax of
-  `dlog fill`
+- **Added**: subcommand `dlog update`, which changes a past entry. Without
+  arguments, it opens a list to select an entry and edit it in a form. `dlog
+  update -5` opens the form of the fifth-to-last entry, and `dlog update -5
+  <edit>` changes it directly, where `<edit>` has the syntax of `dlog fill`
 - **Changed**: `dlog remove` takes a negative number (`dlog remove -2` instead of
   `dlog remove 2`). Zero and positive numbers are errors
 - **Added**: option `--json` for `dlog log`, `dlog last`, `dlog summary`, and

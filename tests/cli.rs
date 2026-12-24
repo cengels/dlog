@@ -508,6 +508,22 @@ fn test_summary_output() {
 }
 
 #[test]
+fn test_wide_characters_in_tables() {
+    let dlog = Dlog::with_lines(&[line(20, 10, r#""日本語","学","日","""#)]);
+
+    // Each of these characters takes two columns, so there is one space less for each of them.
+    for (command, value) in &[("summary", "10m 00s"), ("count", "1 entry")] {
+        let stdout = dlog.run_ok(&[*command, "-P"]).stdout;
+
+        for name in &["日本語", "日本語:学", "学", "日"] {
+            let row = stdout.lines().find(|line| line.split("  ").next() == Some(*name)).unwrap();
+            let wide = name.chars().filter(|c| *c != ':').count();
+            assert!(row.chars().count() == 81 - wide && row.ends_with(value), "{:?}", row);
+        }
+    }
+}
+
+#[test]
 fn test_summary_hours() {
     let dlog = Dlog::with_lines(&[line(3000, 1500, r#""sleeping","","","""#)]);
 
@@ -692,6 +708,22 @@ fn test_update_incomplete_entry() {
 }
 
 #[test]
+fn test_update_without_terminal() {
+    let dlog = entries_to_update();
+    let before = dlog.content();
+
+    for args in &[vec!["update"], vec!["update", "coding"], vec!["update", "-2"]] {
+        let run = dlog.run(args);
+        assert_eq!(run.code, Some(1), "{:?}", args);
+        assert_eq!(run.stdout, "");
+        assert_eq!(run.stderr, "error: The list and the form of dlog update can only be shown in a terminal.\n");
+    }
+
+    assert_eq!(dlog.run(&["update", "-9"]).stderr, "error: No entry with the specified index found.\n");
+    assert_eq!(dlog.content(), before);
+}
+
+#[test]
 fn test_update_refuses_invalid_input() {
     let dlog = entries_to_update();
     let before = dlog.content();
@@ -700,8 +732,12 @@ fn test_update_refuses_invalid_input() {
         (vec!["5", "coding"], 2, "Use a negative number: dlog update -5"),
         (vec!["0"], 2, "Use a negative number: dlog update -1"),
         (vec!["-5", "coding"], 2, "No entry with the specified index found."),
-        (vec!["-1", "coding", "-s", "x"], 2, "--string and --limit can't be used together with an index."),
-        (vec!["-1", "coding", "-l", "3"], 2, "--string and --limit can't be used together with an index."),
+        (vec!["-1", "coding", "-s", "x"], 2, "--string, --limit and --comments can't be used together with an index."),
+        (vec!["-1", "coding", "-l", "3"], 2, "--string, --limit and --comments can't be used together with an index."),
+        (vec!["-1", "-c"], 2, "--string, --limit and --comments can't be used together with an index."),
+        // Accepted, but the output of a test isn't a terminal.
+        (vec!["-c"], 1, "The list and the form of dlog update can only be shown in a terminal."),
+        (vec!["coding", "--comments"], 1, "The list and the form of dlog update can only be shown in a terminal."),
         (vec!["coding", "-d", "1 hour"], 2, "--duration can only be used together with an index."),
         (vec!["-3", "-f", "8:45", "-t", "9:00", "-d", "15:00"], 2, "Only two of the three arguments duration, from, and to can be used."),
         (vec!["-3", "+a,b"], 1, "A tag must not contain a comma."),
@@ -777,7 +813,7 @@ fn test_unreadable_file_is_not_changed() {
     let content = dlog.content() + "1600000000,1600000060,\"cut off\",\"\",\"";
     fs::write(dlog.path(), &content).unwrap();
 
-    for args in &[vec!["start"], vec!["fill", "coding"], vec!["fill", "-u"], vec!["update", "-1", "coding"], vec!["remove", "-y"], vec!["log", "-P"], vec!["last", "-P"], vec!["log", "--json"], vec!["summary", "-P"], vec!["count", "-P"]] {
+    for args in &[vec!["start"], vec!["fill", "coding"], vec!["fill", "-u"], vec!["update", "-1", "coding"], vec!["update"], vec!["update", "-1"], vec!["remove", "-y"], vec!["log", "-P"], vec!["last", "-P"], vec!["log", "--json"], vec!["summary", "-P"], vec!["count", "-P"]] {
         let run = dlog.run(args);
 
         assert_eq!(run.code, Some(1), "{:?}", args);

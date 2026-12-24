@@ -1,5 +1,6 @@
 use chrono::{DateTime, Duration, Local, NaiveDate, Utc};
 use colored::{ColoredString, Colorize};
+use ratatui::text::Span;
 use crate::entries::Entry;
 
 const FORMAT_DATE_TODAY: &str = "%A, %d %B %Y (today)";
@@ -248,8 +249,9 @@ pub fn join(parts: &[ColoredString]) -> String {
 }
 
 /// Gets the number of columns that the parts take together, without the codes for their colors.
+/// Some characters, such as Japanese ones, take two.
 pub fn parts_width(parts: &[ColoredString]) -> usize {
-    parts.iter().map(|part| part.chars().count()).sum()
+    parts.iter().map(|part| Span::raw(&**part).width()).sum()
 }
 
 #[cfg(test)]
@@ -370,6 +372,8 @@ mod test {
             (5608, "work:quarterly planning +meeting +remote", "08:58:12 to 10:31:40 (01h 33m 28s)                work:quarterly planning +meeting +remote"),
             (5608, "coding:dlog +rust +tests", "08:58:12 to 10:31:40 (01h 33m 28s)                            coding:dlog +rust +tests"),
             (5608, "lunch", "08:58:12 to 10:31:40 (01h 33m 28s)                                  lunch"),
+            // Each of these characters takes two columns.
+            (5608, "日本語:学 +tag", "08:58:12 to 10:31:40 (01h 33m 28s)                              日本語:学 +tag"),
             (60_000, "reading:the count of monte cristo", "08:58:12 to 2020-06-04 01:38:12 (16h 40m 00s)      reading:the count of monte cristo"),
             (5608, "an activity that is much longer than the column +tag", "08:58:12 to 10:31:40 (01h 33m 28s) an activity that is much longer than the column +tag")
         ] {
