@@ -1,6 +1,6 @@
 [package]
 name = "dlog"
-version = "0.1.2"
+version = "0.2.0"
 authors = ["cengels <cengels@tuta.io>"]
 edition = "2018"
 rust-version = "1.88"
@@ -10,7 +10,7 @@ license = "MIT"
 readme = "README.md"
 keywords = ["cli", "time-tracking", "command-line"]
 categories = ["command-line-utilities"]
-exclude = ["test_entries.csv", "src/test.rs"]
+exclude = ["test_entries.csv", "src/test.rs", "/AGENTS.md", "/CLAUDE.md", "/.gitignore", "/.github"]
 
 [lib]
 name = "dlog"

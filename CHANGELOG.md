@@ -5,7 +5,7 @@ be breaking changes. Before 1.0.0, these changes will **not be announced** and
 will only be documented in this file, so please make sure to read it thoroughly
 if you wish to upgrade.
 
-## Upcoming
+## [0.2.0](https://github.com/cengels/dlog/compare/v0.1.2...v0.2.0) - 2026-12-23
 
 - **Changed**: dlog is now licensed under the MIT license instead of the GPLv3
 - **Added**: subcommand `dlog count` with the same syntax as `dlog summary` but
@@ -43,6 +43,7 @@ if you wish to upgrade.
   `dlog count`
 - **Added**: dlog now runs on Windows, where it uses `less` as the pager if it is
   installed
+- **Added**: ready-made programs for Windows, Linux, and macOS with each release
 - **Added**: times can be given without seconds (`10:30`) and as
   `yesterday at <time>`
 - **Changed**: `dlog log` shows tags as `+rust +tests` instead of `[rust, tests]`,
