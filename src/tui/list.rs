@@ -280,13 +280,13 @@ fn to_color(color: colored::Color) -> Color {
 
 #[cfg(test)]
 mod test {
-    use chrono::{Local, TimeZone, Utc};
+    use chrono::{DateTime, Local, TimeZone, Utc};
     use ratatui::style::Modifier;
 
     use super::{*, super::test::{ctrl, draw, key, lines}};
 
     fn entry(from: (u32, u32, u32, u32), to: (u32, u32, u32, u32), names: &str) -> Entry {
-        let time = |(day, hour, minute, second)| Local.ymd(2020, 12, day).and_hms(hour, minute, second).with_timezone(&Utc);
+        let time = |(day, hour, minute, second)| Local.with_ymd_and_hms(2020, 12, day, hour, minute, second).unwrap().with_timezone(&Utc);
         let core: crate::entries::EntryCore = names.parse().unwrap();
 
         Entry { from: time(from), to: time(to), activity: core.activity, project: core.project, tags: core.tags, comment: String::new() }
@@ -307,7 +307,7 @@ mod test {
             entry((23, 12, 5, 9), (23, 12, 41, 55), "lunch"),
             entry((23, 17, 20, 3), (23, 17, 20, 3), "")
         ];
-        entries.last_mut().unwrap().to = Utc.timestamp(0, 0);
+        entries.last_mut().unwrap().to = DateTime::UNIX_EPOCH;
         entries
     }
 

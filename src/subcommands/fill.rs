@@ -68,7 +68,7 @@ fn explain(error: Error) -> CliError {
 /// Gets the end of an entry with the given start. A time without a date is today, or yesterday
 /// if the entry would otherwise last more than a day.
 fn resolve_to(from: &DateTime<Utc>, to: TimeInput) -> Result<DateTime<Utc>, CliError> {
-    let today = Local::today().naive_local();
+    let today = Local::now().date_naive();
 
     if let TimeInput::Bare(_) = to {
         if let Some(yesterday) = to.on(today - Duration::days(1)).ok().filter(|yesterday| from < yesterday) {
@@ -98,7 +98,7 @@ impl Fill {
         }
 
         let mut request = FillRequest {
-            from: self.from.map(|from| resolve(from, Local::today().naive_local())).transpose()?,
+            from: self.from.map(|from| resolve(from, Local::now().date_naive())).transpose()?,
             to: None,
             activity: entry_core.activity,
             project: entry_core.project,
@@ -400,7 +400,7 @@ mod test {
         last.to = last.from + Duration::seconds(HOUR);
         let to = fill_after(&last, &fill).unwrap().to.with_timezone(&Local);
         assert_eq!(to.time(), expected.with_timezone(&Local).time());
-        assert_eq!(to.date(), Local::today() - Duration::days(1));
+        assert_eq!(to.date_naive(), Local::now().date_naive() - Duration::days(1));
     }
 
     #[test]
@@ -416,12 +416,12 @@ mod test {
 
     #[test]
     fn test_resolve_to() {
-        let today = Local::today().naive_local();
-        let noon = |days| TimeInput::Bare(chrono::NaiveTime::from_hms(12, 0, 0)).on(today - Duration::days(days)).unwrap();
-        let bare = TimeInput::Bare(chrono::NaiveTime::from_hms(12, 0, 0));
+        let today = Local::now().date_naive();
+        let noon = |days| TimeInput::Bare(chrono::NaiveTime::from_hms_opt(12, 0, 0).unwrap()).on(today - Duration::days(days)).unwrap();
+        let bare = TimeInput::Bare(chrono::NaiveTime::from_hms_opt(12, 0, 0).unwrap());
 
         assert_eq!(resolve_to(&(noon(1) - Duration::seconds(1)), bare).unwrap(), noon(1));
         assert_eq!(resolve_to(&noon(1), bare).unwrap(), noon(0));
-        assert_eq!(resolve_to(&Utc.timestamp(1, 0), TimeInput::Exact(noon(0))).unwrap(), noon(0));
+        assert_eq!(resolve_to(&Utc.timestamp_opt(1, 0).unwrap(), TimeInput::Exact(noon(0))).unwrap(), noon(0));
     }
 }

@@ -105,7 +105,7 @@ fn without_colors(string: &str) -> String {
 /// Formats a point in time in the time zone in which `Dlog::command` runs dlog:
 /// UTC, but the user's own time zone on Windows, which has no variable for it.
 fn in_zone(timestamp: i64, format: &str) -> String {
-    let datetime = Utc.timestamp(timestamp, 0);
+    let datetime = Utc.timestamp_opt(timestamp, 0).unwrap();
 
     if cfg!(windows) { datetime.with_timezone(&Local).format(format).to_string() } else { datetime.format(format).to_string() }
 }
@@ -607,7 +607,7 @@ fn test_remove_by_index() {
 
 /// Creates three complete entries on 20 Dec 2025, in UTC, and an incomplete one from an hour ago.
 fn entries_to_update() -> Dlog {
-    let time = |day, hour, minute| Utc.ymd(2025, 12, day).and_hms(hour, minute, 0).timestamp();
+    let time = |day, hour, minute| Utc.with_ymd_and_hms(2025, 12, day, hour, minute, 0).unwrap().timestamp();
 
     Dlog::with_lines(&[
         format!("{},{},\"breakfast\",\"toast\",\"food\",\"with jam\"\n", time(20, 8, 0), time(20, 8, 30)),
@@ -663,7 +663,7 @@ fn test_update_syntax_cases() {
 #[cfg(unix)]
 #[test]
 fn test_update_times() {
-    let time = |day, hour, minute| Utc.ymd(2025, 12, day).and_hms(hour, minute, 0).timestamp().to_string();
+    let time = |day, hour, minute| Utc.with_ymd_and_hms(2025, 12, day, hour, minute, 0).unwrap().timestamp().to_string();
     let times = |args: &[&str], changed| assert_updated(args, changed).0[..2].to_vec();
 
     assert_eq!(times(&["-3", "-f", "8:45"], 1), [time(20, 8, 45), time(20, 12, 0)]);
@@ -992,6 +992,22 @@ fn test_clock_changes() {
     // The clock was set back from 03:00 to 02:00, so 02:30 exists twice.
     dlog.run_in_zone("Europe/Berlin", &args("2020-10-25 02:30"));
     assert_eq!(dlog.last()[0], "1603585800");
+}
+
+#[cfg(unix)]
+#[test]
+fn test_day_without_midnight() {
+    // A zone that sets its clock forward at midnight today, and back at another day of the year
+    let day = Utc::now().format("%j").to_string().parse::<i32>().unwrap() - 1;
+    let zone = format!("AAA0BBB,{}/0,{}/0", day, if day < 200 { day + 100 } else { day - 100 });
+    let now = Utc::now().timestamp();
+    let dlog = Dlog::with_lines(&[format!("{},{},\"coding\",\"\",\"\",\"\"\n", now - 1, now)]);
+
+    let json = json(&dlog.run_in_zone(&zone, &["summary", "-d", "--json"]));
+    assert!(json["from"].as_str().unwrap().ends_with("T01:00:00+01:00"), "{} in {}", json, zone);
+    for command in &["summary", "count"] {
+        dlog.run_in_zone(&zone, &[command, "-P", "-d"]);
+    }
 }
 
 #[test]

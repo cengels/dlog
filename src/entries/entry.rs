@@ -1,6 +1,6 @@
 use std::{convert::Infallible, str::FromStr};
 use serde::Serialize;
-use chrono::{DateTime, Duration, TimeZone, Timelike, Utc, serde::ts_seconds};
+use chrono::{DateTime, Duration, Timelike, Utc, serde::ts_seconds};
 
 #[derive(Debug)]
 pub struct EntryCore {
@@ -66,7 +66,7 @@ impl Entry {
     pub fn new() -> Self {
         Self {
             from: Utc::now().with_nanosecond(0).unwrap(),
-            to: Utc.timestamp(0, 0),
+            to: DateTime::UNIX_EPOCH,
             activity: String::new(),
             project: String::new(),
             tags: Vec::new(),
@@ -153,6 +153,7 @@ mod vector_format {
 
 #[cfg(test)]
 mod test {
+    use chrono::TimeZone;
     use proptest::prelude::*;
     use super::*;
     use crate::entries::{parse, to_csv};
@@ -307,7 +308,7 @@ mod test {
 
     #[test]
     fn test_overlaps() {
-        let entry = |from, to| Entry { from: Utc.timestamp(from, 0), to: Utc.timestamp(to, 0), ..Entry::new() };
+        let entry = |from, to| Entry { from: Utc.timestamp_opt(from, 0).unwrap(), to: Utc.timestamp_opt(to, 0).unwrap(), ..Entry::new() };
         let middle = entry(10, 20);
 
         for (other, expected) in &[
@@ -326,7 +327,7 @@ mod test {
         let mut entry = generate_entry("2020-12-12T08:05:00+00:00", "2020-12-13T08:06:01+00:00");
         assert_eq!(entry.duration(), Duration::seconds(86_461));
 
-        entry.to = Utc.timestamp(0, 0);
+        entry.to = DateTime::UNIX_EPOCH;
         assert_eq!(entry.duration(), Duration::zero());
     }
 
@@ -335,7 +336,7 @@ mod test {
         let entry = generate_entry("2020-12-12T08:05:00+00:00", "2020-12-12T16:02:00+00:00");
         let other = String::from("other");
 
-        assert!(entry.content_equals(&Entry { from: Utc.timestamp(1, 0), to: Utc.timestamp(2, 0), ..entry.clone() }));
+        assert!(entry.content_equals(&Entry { from: Utc.timestamp_opt(1, 0).unwrap(), to: Utc.timestamp_opt(2, 0).unwrap(), ..entry.clone() }));
         assert!(!entry.content_equals(&Entry { activity: other.clone(), ..entry.clone() }));
         assert!(!entry.content_equals(&Entry { project: other.clone(), ..entry.clone() }));
         assert!(!entry.content_equals(&Entry { tags: vec![other.clone()], ..entry.clone() }));

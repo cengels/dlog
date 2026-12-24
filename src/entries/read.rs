@@ -244,8 +244,8 @@ mod test {
 
     fn entry(from: i64, activity: &str, project: &str, tags: &[&str], comment: &str) -> Entry {
         Entry {
-            from: Utc.timestamp(from, 0),
-            to: Utc.timestamp(from + 1, 0),
+            from: Utc.timestamp_opt(from, 0).unwrap(),
+            to: Utc.timestamp_opt(from + 1, 0).unwrap(),
             activity: activity.to_owned(),
             project: project.to_owned(),
             tags: tags.iter().map(|tag| String::from(*tag)).collect(),
@@ -309,7 +309,7 @@ mod test {
                 entry(40, "activity", "project", &[&tag, "tag", &tag], "comment"),
                 entry(50, "activity", "project", &["tag"], text),
                 entry(60, text, text, &[&tag], text),
-                Entry { to: Utc.timestamp(0, 0), ..entry(70, "", "", &[], "") }
+                Entry { to: DateTime::UNIX_EPOCH, ..entry(70, "", "", &[], "") }
             ];
 
             // Each of them alone, and all of them together
@@ -326,7 +326,7 @@ mod test {
 
     fn generate_entry_with(text: &'static str, tag: &'static str) -> impl Strategy<Value = Entry> {
         (1i64..2_000_000_000, 0i64..100_000, text, text, vec(tag, 0..4), text).prop_map(|(from, duration, activity, project, tags, comment)| {
-            Entry { from: Utc.timestamp(from, 0), to: Utc.timestamp(from + duration, 0), activity, project, tags, comment }
+            Entry { from: Utc.timestamp_opt(from, 0).unwrap(), to: Utc.timestamp_opt(from + duration, 0).unwrap(), activity, project, tags, comment }
         })
     }
 

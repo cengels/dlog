@@ -60,14 +60,14 @@ impl EntryFilter {
 
 /// Gets the point in time, which is today if it is a bare time.
 fn resolve(time: Option<TimeInput>) -> Result<Option<DateTime<Utc>>, CliError> {
-    time.map(|time| time.on(Local::today().naive_local()))
+    time.map(|time| time.on(Local::now().date_naive()))
         .transpose()
         .map_err(|error| CliError::Usage(error.to_string()))
 }
 
 #[cfg(test)]
 mod test {
-    use chrono::{Duration, TimeZone};
+    use chrono::Duration;
 
     use super::*;
 
@@ -86,7 +86,7 @@ mod test {
             entry(4, "c"),
             entry(3, "b"),
             entry(2, "a"),
-            Entry { to: Utc.timestamp(0, 0), ..entry(1, "") }
+            Entry { to: DateTime::UNIX_EPOCH, ..entry(1, "") }
         ]
     }
 

@@ -1,8 +1,8 @@
 use std::{collections::HashMap, hash::Hash};
-use chrono::{DateTime, Duration, Local, TimeZone, Timelike, Utc};
+use chrono::{DateTime, Timelike, Utc};
 use clap::Args;
 use super::Subcommand;
-use crate::{cli_error::CliError, data::{DURATION_WIDTH, FIELD_WIDTH, Statistics}, entries::{Entry, EntryCore}, files, format, input::parse_time_today, json, pager};
+use crate::{cli_error::CliError, data::{DURATION_WIDTH, FIELD_WIDTH, Statistics}, entries::{Entry, EntryCore}, files, format, input::{parse_time_today, start_of_day}, json, pager};
 
 /// Counts all entries within a given time frame.
 /// You can specify multiple filters to further narrow down the result.
@@ -92,22 +92,20 @@ impl Count {
     fn from(&self) -> DateTime<Utc> {
         self.from.unwrap_or_else(|| {
             if self.all {
-                return Utc.timestamp(0, 0);
+                return DateTime::UNIX_EPOCH;
             }
 
-            let result = if self.day {
-                Local::today().and_hms(0, 0, 0)
+            start_of_day(if self.day {
+                0
             } else if self.week {
-                (Local::today() - Duration::weeks(1)).and_hms(0, 0, 0)
+                7
             } else if self.year {
-                (Local::today() - Duration::days(365)).and_hms(0, 0, 0)
+                365
             } else {
                 // Default is one month past
                 // That's also why it's not one of the CLI flags
-                (Local::today() - Duration::days(30)).and_hms(0, 0, 0)
-            };
-
-            result.with_timezone(&Utc)
+                30
+            })
         })
     }
 
@@ -164,6 +162,8 @@ impl Count {
 
 #[cfg(test)]
 mod test {
+    use chrono::{Duration, TimeZone};
+
     use super::*;
     use crate::test;
 
@@ -202,7 +202,7 @@ mod test {
     #[test]
     fn test_empty_period() {
         let mut count = new_count();
-        count.to = Some(Utc.timestamp(1322376000, 0));
+        count.to = Some(Utc.timestamp_opt(1322376000, 0).unwrap());
         count.from = Some(count.to.unwrap() - Duration::days(4));
 
         assert_eq!(count.collect_statistics(&test::read_test_entries()), Statistics::<u32>::new());

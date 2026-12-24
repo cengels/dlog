@@ -1,4 +1,4 @@
-use chrono::{DateTime, Local, TimeZone, Utc};
+use chrono::{DateTime, Local, Utc};
 use ratatui::{
     Frame,
     crossterm::event::{KeyCode, KeyEvent, KeyModifiers},
@@ -322,7 +322,7 @@ fn parse_time(
     resolve: impl FnOnce(TimeInput) -> Result<DateTime<Utc>, InvalidFormatError>
 ) -> Result<DateTime<Utc>, String> {
     if text.trim().is_empty() {
-        return Ok(Utc.timestamp(0, 0));
+        return Ok(DateTime::UNIX_EPOCH);
     }
 
     input::parse_time(text).and_then(resolve)
@@ -335,7 +335,7 @@ fn parse_time(
 
 #[cfg(test)]
 mod test {
-    use chrono::Timelike;
+    use chrono::{TimeZone, Timelike};
     use ratatui::{layout::Position, style::{Color, Modifier}};
 
     use super::{*, super::test::{ctrl, draw, key, lines}};
@@ -343,7 +343,7 @@ mod test {
     const COMMENT: &str = "Compared the CLI with dart:ffi and measured 3000 entries; the native library needs 3 to 7 ms per call, so it wins.";
 
     fn time(day: u32, hour: u32, minute: u32, second: u32) -> DateTime<Utc> {
-        Local.ymd(2020, 12, day).and_hms(hour, minute, second).with_timezone(&Utc)
+        Local.with_ymd_and_hms(2020, 12, day, hour, minute, second).unwrap().with_timezone(&Utc)
     }
 
     /// The entry of the approved mockup.

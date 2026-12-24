@@ -150,7 +150,7 @@ mod test {
     }
 
     fn entry(from: i64) -> Entry {
-        Entry { from: Utc.timestamp(from, 0), to: Utc.timestamp(from + 1, 0), activity: String::from("new"), ..Entry::new() }
+        Entry { from: Utc.timestamp_opt(from, 0).unwrap(), to: Utc.timestamp_opt(from + 1, 0).unwrap(), activity: String::from("new"), ..Entry::new() }
     }
 
     fn add(from: i64) -> impl FnOnce(&mut Vec<Entry>) -> Result<(), Error> {
@@ -207,7 +207,7 @@ mod test {
 
     #[test]
     fn test_broken_entry() {
-        let time = |timestamp| format_time(&Utc.timestamp(timestamp, 0));
+        let time = |timestamp| format_time(&Utc.timestamp_opt(timestamp, 0).unwrap());
         let good = "1600000000,1600000060,\"good\",\"\",\"\",\"\"\n";
 
         for (line, expected) in &[

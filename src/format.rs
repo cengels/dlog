@@ -22,11 +22,11 @@ pub fn datetime_short(date: &DateTime<Utc>) -> ColoredString {
 
 /// Gets the date in the user's time zone.
 pub fn local_date(datetime: &DateTime<Utc>) -> NaiveDate {
-    datetime.with_timezone(&Local).date().naive_local()
+    datetime.with_timezone(&Local).date_naive()
 }
 
 pub fn date(date: NaiveDate) -> ColoredString {
-    let today = Local::today().naive_local();
+    let today = Local::now().date_naive();
 
     let delayed_format = if date == today {
         date.format(FORMAT_DATE_TODAY)
@@ -44,12 +44,12 @@ pub fn datetime(datetime: &DateTime<Utc>) -> ColoredString {
         return "the beginning of time".magenta();
     }
 
-    let today = Local::today();
+    let today = Local::now().date_naive();
     let datetime = datetime.with_timezone(&Local);
 
-    let delayed_format = if datetime.date() == today {
+    let delayed_format = if datetime.date_naive() == today {
         datetime.format(FORMAT_DATETIME_TODAY)
-    } else if datetime.date() == (today - Duration::days(1)) {
+    } else if datetime.date_naive() == (today - Duration::days(1)) {
         datetime.format(FORMAT_DATETIME_YESTERDAY)
     } else {
         datetime.format(FORMAT_DATETIME)
@@ -333,12 +333,12 @@ mod test {
 
     #[test]
     fn test_datetime_unset() {
-        assert_eq!(uncolored(&datetime(&Utc.timestamp(0, 0))), "the beginning of time");
+        assert_eq!(uncolored(&datetime(&DateTime::UNIX_EPOCH)), "the beginning of time");
     }
 
     #[test]
     fn test_datetime_is_local() {
-        let date = Local.ymd(2020, 6, 3).and_hms(9, 5, 7).with_timezone(&Utc);
+        let date = Local.with_ymd_and_hms(2020, 6, 3, 9, 5, 7).unwrap().with_timezone(&Utc);
 
         assert_eq!(uncolored(&time(&date)), "09:05:07");
         assert_eq!(uncolored(&datetime_short(&date)), "2020-06-03 09:05:07");
@@ -365,7 +365,7 @@ mod test {
     #[test]
     fn test_entry_row() {
         colored::control::set_override(false);
-        let from = Local.ymd(2020, 6, 3).and_hms(8, 58, 12);
+        let from = Local.with_ymd_and_hms(2020, 6, 3, 8, 58, 12).unwrap();
 
         // As in the approved mockup
         for (seconds, core, expected) in &[
@@ -384,8 +384,8 @@ mod test {
     #[test]
     fn test_incomplete_entry_row() {
         colored::control::set_override(false);
-        let from = Local.ymd(2020, 6, 3).and_hms(17, 20, 3);
-        let mut entry = Entry { to: Utc.timestamp(0, 0), ..new_entry(from, 0, "") };
+        let from = Local.with_ymd_and_hms(2020, 6, 3, 17, 20, 3).unwrap();
+        let mut entry = Entry { to: DateTime::UNIX_EPOCH, ..new_entry(from, 0, "") };
         assert_eq!(row(&entry), "17:20:03             incomplete");
 
         entry.activity = String::from("lunch");
@@ -395,14 +395,14 @@ mod test {
 
     #[test]
     fn test_by_day() {
-        let entry = |day, hour| new_entry(Local.ymd(2020, 6, day).and_hms(hour, 0, 0), 60, "a");
+        let entry = |day, hour| new_entry(Local.with_ymd_and_hms(2020, 6, day, hour, 0, 0).unwrap(), 60, "a");
         let entries = [entry(1, 23), entry(2, 0), entry(2, 23), entry(4, 5)];
         let days = by_day(&entries.iter().collect::<Vec<_>>());
 
         assert_eq!(days, vec![
-            (NaiveDate::from_ymd(2020, 6, 4), vec![&entries[3]]),
-            (NaiveDate::from_ymd(2020, 6, 2), vec![&entries[1], &entries[2]]),
-            (NaiveDate::from_ymd(2020, 6, 1), vec![&entries[0]])
+            (NaiveDate::from_ymd_opt(2020, 6, 4).unwrap(), vec![&entries[3]]),
+            (NaiveDate::from_ymd_opt(2020, 6, 2).unwrap(), vec![&entries[1], &entries[2]]),
+            (NaiveDate::from_ymd_opt(2020, 6, 1).unwrap(), vec![&entries[0]])
         ]);
         assert!(by_day(&[]).is_empty());
     }

@@ -1,4 +1,4 @@
-use chrono::{DateTime, Datelike, Duration, Local, NaiveDate, NaiveDateTime, NaiveTime, Offset, TimeZone, Timelike, Utc};
+use chrono::{DateTime, Datelike, Duration, Local, NaiveDate, NaiveDateTime, NaiveTime, TimeZone, Timelike, Utc};
 
 use crate::{cli_error::CliError, errors, format::local_date};
 
@@ -26,16 +26,22 @@ impl TimeInput {
 
 /// Converts a local time. If it exists twice because the clock was set back, uses the earlier one.
 fn from_local(local: NaiveDateTime) -> Result<DateTime<Utc>, errors::InvalidFormatError> {
-    // chrono doesn't reliably say whether a local time exists, so we try the offsets
-    // from before and after a possible change of the clock.
-    let as_utc = Utc.from_utc_datetime(&local);
+    let result = Local.from_local_datetime(&local);
 
-    [-1, 1].iter()
-        .map(|days| (as_utc + Duration::days(*days)).with_timezone(&Local).offset().fix().local_minus_utc())
-        .map(|offset| as_utc - Duration::seconds(i64::from(offset)))
-        .filter(|datetime| datetime.with_timezone(&Local).naive_local() == local)
-        .min()
+    // If the time exists twice, chrono's `earliest` isn't always the earlier one.
+    result.earliest().min(result.latest())
+        .map(|datetime| datetime.with_timezone(&Utc))
         .ok_or_else(|| errors::InvalidFormatError::nonexistent_time(&local.format("%Y-%m-%d %H:%M:%S").to_string()))
+}
+
+/// Gets the start of the local day that was the given number of days ago.
+pub fn start_of_day(days_ago: i64) -> DateTime<Utc> {
+    let midnight = (Local::now().date_naive() - Duration::days(days_ago)).and_time(NaiveTime::MIN);
+
+    // Some time zones set the clock forward at midnight, so the day starts an hour later.
+    from_local(midnight)
+        .or_else(|_| from_local(midnight + Duration::hours(1)))
+        .unwrap_or_else(|_| midnight.and_utc())
 }
 
 /// Gets the new start of an entry. A bare time is on the day on which the entry started before.
@@ -86,7 +92,7 @@ pub fn parse_time(string: &str) -> Result<TimeInput, errors::InvalidFormatError>
     }
 
     if let Some(time) = trimmed.strip_prefix("yesterday at ").and_then(parse_naive_time) {
-        return from_local((Local::today().naive_local() - Duration::days(1)).and_time(time)).map(TimeInput::Exact);
+        return from_local((Local::now().date_naive() - Duration::days(1)).and_time(time)).map(TimeInput::Exact);
     }
 
     let with_offset = DateTime::parse_from_rfc2822(&trimmed)
@@ -118,7 +124,7 @@ pub fn parse_time(string: &str) -> Result<TimeInput, errors::InvalidFormatError>
 
 /// Attempts to parse a point in time. A time without a date is today.
 pub fn parse_time_today(string: &str) -> Result<DateTime<Utc>, errors::InvalidFormatError> {
-    parse_time(string)?.on(Local::today().naive_local())
+    parse_time(string)?.on(Local::now().date_naive())
 }
 
 fn parse_naive_time(string: &str) -> Option<NaiveTime> {
@@ -274,7 +280,7 @@ mod test {
 
     #[test]
     fn test_resolve_start_and_end() {
-        let bare = |hour, minute| TimeInput::Bare(NaiveTime::from_hms(hour, minute, 0));
+        let bare = |hour, minute| TimeInput::Bare(NaiveTime::from_hms_opt(hour, minute, 0).unwrap());
         let start = local(2020, 6, 16, 22, 30, 0);
 
         assert_eq!(resolve_start(bare(8, 0), &start).unwrap(), local(2020, 6, 16, 8, 0, 0));
@@ -299,7 +305,7 @@ mod test {
     ];
 
     fn local(year: i32, month: u32, day: u32, hour: u32, minute: u32, second: u32) -> DateTime<Utc> {
-        Local.ymd(year, month, day).and_hms(hour, minute, second).with_timezone(&Utc)
+        Local.with_ymd_and_hms(year, month, day, hour, minute, second).unwrap().with_timezone(&Utc)
     }
 
     /// Asserts that the string is parsed as a point in time the given
@@ -315,18 +321,18 @@ mod test {
 
     #[test]
     fn test_datetime_rfc_2822() {
-        assert_eq!(parse_time_today("Thu, 16 Jul 2020 16:05:32 +0100").unwrap(), Utc.ymd(2020, 7, 16).and_hms(15, 5, 32));
+        assert_eq!(parse_time_today("Thu, 16 Jul 2020 16:05:32 +0100").unwrap(), Utc.with_ymd_and_hms(2020, 7, 16, 15, 5, 32).unwrap());
     }
 
     #[test]
     fn test_datetime_rfc_3339() {
-        assert_eq!(parse_time_today("2020-06-16T16:05:32+01:00").unwrap(), Utc.ymd(2020, 6, 16).and_hms(15, 5, 32));
-        assert_eq!(parse_time_today("2020-06-16T16:05:32Z").unwrap(), Utc.ymd(2020, 6, 16).and_hms(16, 5, 32));
+        assert_eq!(parse_time_today("2020-06-16T16:05:32+01:00").unwrap(), Utc.with_ymd_and_hms(2020, 6, 16, 15, 5, 32).unwrap());
+        assert_eq!(parse_time_today("2020-06-16T16:05:32Z").unwrap(), Utc.with_ymd_and_hms(2020, 6, 16, 16, 5, 32).unwrap());
     }
 
     #[test]
     fn test_datetime_drops_fractions_of_a_second() {
-        assert_eq!(parse_time_today("2020-06-16T16:05:32.750Z").unwrap(), Utc.ymd(2020, 6, 16).and_hms(16, 5, 32));
+        assert_eq!(parse_time_today("2020-06-16T16:05:32.750Z").unwrap(), Utc.with_ymd_and_hms(2020, 6, 16, 16, 5, 32).unwrap());
     }
 
     #[test]
@@ -336,10 +342,10 @@ mod test {
 
     #[test]
     fn test_datetime_time_is_today() {
-        let time = NaiveTime::from_hms(16, 5, 32);
-        let before = Local::today().and_time(time).unwrap();
+        let time = NaiveTime::from_hms_opt(16, 5, 32).unwrap();
+        let before = Local::now().date_naive().and_time(time).and_local_timezone(Local).unwrap();
         let actual = parse_time_today("16:05:32").unwrap();
-        let after = Local::today().and_time(time).unwrap();
+        let after = Local::now().date_naive().and_time(time).and_local_timezone(Local).unwrap();
 
         assert!(actual == before || actual == after);
         assert_eq!(parse_time("16:05:32").unwrap(), TimeInput::Bare(time));
@@ -347,16 +353,16 @@ mod test {
 
     #[test]
     fn test_time_without_seconds() {
-        assert_eq!(parse_time("10:30").unwrap(), TimeInput::Bare(NaiveTime::from_hms(10, 30, 0)));
-        assert_eq!(parse_time(" 7:05 ").unwrap(), TimeInput::Bare(NaiveTime::from_hms(7, 5, 0)));
+        assert_eq!(parse_time("10:30").unwrap(), TimeInput::Bare(NaiveTime::from_hms_opt(10, 30, 0).unwrap()));
+        assert_eq!(parse_time(" 7:05 ").unwrap(), TimeInput::Bare(NaiveTime::from_hms_opt(7, 5, 0).unwrap()));
         assert_eq!(parse_time("2020-06-16 16:05").unwrap(), TimeInput::Exact(local(2020, 6, 16, 16, 5, 0)));
     }
 
     #[test]
     fn test_time_yesterday() {
-        let yesterday = |time| (Local::today() - Duration::days(1)).and_time(time).unwrap().with_timezone(&Utc);
+        let yesterday = |time| (Local::now().date_naive() - Duration::days(1)).and_time(time).and_local_timezone(Local).unwrap().with_timezone(&Utc);
 
-        for (string, time) in &[("yesterday at 12:30", NaiveTime::from_hms(12, 30, 0)), ("yesterday  at 09:05:07", NaiveTime::from_hms(9, 5, 7))] {
+        for (string, time) in &[("yesterday at 12:30", NaiveTime::from_hms_opt(12, 30, 0).unwrap()), ("yesterday  at 09:05:07", NaiveTime::from_hms_opt(9, 5, 7).unwrap())] {
             let before = yesterday(*time);
             let actual = parse_time(string).unwrap();
             let after = yesterday(*time);
@@ -367,7 +373,7 @@ mod test {
 
     #[test]
     fn test_time_input_on() {
-        let date = NaiveDate::from_ymd(2020, 6, 16);
+        let date = NaiveDate::from_ymd_opt(2020, 6, 16).unwrap();
 
         assert_eq!(parse_time("16:05").unwrap().on(date).unwrap(), local(2020, 6, 16, 16, 5, 0));
         assert_eq!(parse_time("2020-01-02 16:05").unwrap().on(date).unwrap(), local(2020, 1, 2, 16, 5, 0));

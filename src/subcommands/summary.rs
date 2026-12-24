@@ -1,9 +1,9 @@
 use std::{collections::HashMap, hash::Hash};
-use chrono::{DateTime, Duration, Local, TimeZone, Timelike, Utc};
+use chrono::{DateTime, Duration, Timelike, Utc};
 use clap::{ArgAction, Args};
 use format::TimePeriod;
 use super::Subcommand;
-use crate::{cli_error::CliError, data::{DURATION_WIDTH, FIELD_WIDTH, Statistics}, entries::{Entry, EntryCore}, files, format, input::parse_time_today, json, pager};
+use crate::{cli_error::CliError, data::{DURATION_WIDTH, FIELD_WIDTH, Statistics}, entries::{Entry, EntryCore}, files, format, input::{parse_time_today, start_of_day}, json, pager};
 
 /// Finds the total time spent on certain activities or projects within a given time frame.
 /// You can specify multiple filters to further narrow down the result.
@@ -101,22 +101,20 @@ impl Summary {
     fn from(&self) -> DateTime<Utc> {
         self.from.unwrap_or_else(|| {
             if self.all {
-                return Utc.timestamp(0, 0);
+                return DateTime::UNIX_EPOCH;
             }
 
-            let result = if self.day {
-                Local::today().and_hms(0, 0, 0)
+            start_of_day(if self.day {
+                0
             } else if self.week {
-                (Local::today() - Duration::weeks(1)).and_hms(0, 0, 0)
+                7
             } else if self.year {
-                (Local::today() - Duration::days(365)).and_hms(0, 0, 0)
+                365
             } else {
                 // Default is one month past
                 // That's also why it's not one of the CLI flags
-                (Local::today() - Duration::days(30)).and_hms(0, 0, 0)
-            };
-
-            result.with_timezone(&Utc)
+                30
+            })
         })
     }
 
@@ -209,7 +207,7 @@ mod test {
 
     fn stats_for(timestamp: i64, days: i64) -> SummaryStatistics {
         let mut summary = new_summary();
-        summary.to = Some(Utc.timestamp(timestamp, 0));
+        summary.to = Some(Utc.timestamp_opt(timestamp, 0).unwrap());
         summary.from = Some(summary.to.unwrap() - Duration::days(days));
         summary.collect_statistics(&test::read_test_entries())
     }

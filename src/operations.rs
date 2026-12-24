@@ -240,7 +240,7 @@ fn describe(entry: &Entry) -> String {
     }
 
     let to = entry.to.with_timezone(&Local);
-    let to_format = if from.date() == to.date() { "%H:%M:%S" } else { "%Y-%m-%d %H:%M:%S" };
+    let to_format = if from.date_naive() == to.date_naive() { "%H:%M:%S" } else { "%Y-%m-%d %H:%M:%S" };
     let separator = if entry.project.is_empty() { "" } else { ":" };
     let is_today = from.naive_local().date() == Local::now().naive_local().date();
     let from_format = if is_today { "%H:%M:%S" } else { "%Y-%m-%d %H:%M:%S" };
@@ -388,7 +388,7 @@ mod test {
         assert_eq!(find_broken(&[entry(10, 5, "a"), incomplete(-4)]), None);
 
         for (broken, reason) in vec![
-            (Entry { from: Utc.timestamp(0, 0), ..entry(0, 5, "x") }, "The start is missing."),
+            (Entry { from: DateTime::UNIX_EPOCH, ..entry(0, 5, "x") }, "The start is missing."),
             (entry(30, 31, "x"), "The end must not be before the start."),
             (entry(30, -6, "x"), "The end must not be in the future."),
             (incomplete(-6), "The start must not be in the future."),
@@ -444,7 +444,7 @@ mod test {
 
     #[test]
     fn test_overlap_message() {
-        let from = Local.ymd(2020, 6, 3).and_hms(13, 10, 0).with_timezone(&Utc);
+        let from = Local.with_ymd_and_hms(2020, 6, 3, 13, 10, 0).unwrap().with_timezone(&Utc);
         let mut other = Entry { from, to: from + Duration::seconds(17_142), project: String::from("customer documentation"), ..entry(0, 0, "work") };
         let new = FillRequest { from: Some(from), to: Some(from + Duration::seconds(1)), ..request("new") };
 
@@ -493,7 +493,7 @@ mod test {
             (FillRequest { from: Some(now() + Duration::minutes(5)), ..request("a") }, "The start must not be in the future."),
             (FillRequest { to: Some(now() + Duration::minutes(5)), ..request("a") }, "The end must not be in the future."),
             (FillRequest { from, to: Some(ago(6)), ..request("a") }, "The end must not be before the start."),
-            (FillRequest { from: Some(Utc.timestamp(0, 0)), to: Some(Utc.timestamp(5, 0)), ..request("a") }, "The start is missing."),
+            (FillRequest { from: Some(DateTime::UNIX_EPOCH), to: Some(Utc.timestamp_opt(5, 0).unwrap()), ..request("a") }, "The start is missing."),
             (FillRequest { tags: vec![String::from("b,c")], ..request("a") }, "A tag must not contain a comma."),
             (FillRequest { tags: vec![String::new()], ..request("a") }, "A tag must not be empty.")
         ] {

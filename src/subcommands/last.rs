@@ -64,7 +64,7 @@ impl Last {
 
 #[cfg(test)]
 mod test {
-    use chrono::{Duration, TimeZone, Utc};
+    use chrono::{DateTime, Duration, Utc};
 
     use super::*;
 
@@ -119,7 +119,7 @@ mod test {
     #[test]
     fn test_incomplete() {
         let mut entries = entries(&["a", "a"]);
-        entries[1].to = Utc.timestamp(0, 0);
+        entries[1].to = DateTime::UNIX_EPOCH;
         let last = Last { filter: EntryFilter::default(), tags: false, comments: false, no_pager: false, json: false };
 
         assert_eq!(last.select(&entries).unwrap(), [&entries[0]]);

@@ -198,7 +198,7 @@ mod test {
         let folder = tempfile::tempdir().unwrap();
         let store = Store::new(folder.path());
         let entry = |from: i64, activity: &str| Entry {
-            from: Utc.timestamp(from, 0), to: Utc.timestamp(from + 10, 0), activity: String::from(activity), ..Entry::new()
+            from: Utc.timestamp_opt(from, 0).unwrap(), to: Utc.timestamp_opt(from + 10, 0).unwrap(), activity: String::from(activity), ..Entry::new()
         };
         let (first, edited, changed) = (entry(100, "first"), entry(200, "edited"), entry(205, "changed"));
         let set = |new: Vec<Entry>| store.change(|entries| {

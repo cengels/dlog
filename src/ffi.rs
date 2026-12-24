@@ -121,7 +121,7 @@ impl JsonEntry {
     fn into_entry(self) -> Result<Entry, Error> {
         Ok(Entry {
             from: to_time(self.from)?,
-            to: self.to.map_or_else(|| Ok(Utc.timestamp(0, 0)), to_end)?,
+            to: self.to.map_or_else(|| Ok(DateTime::UNIX_EPOCH), to_end)?,
             activity: self.activity,
             project: self.project,
             tags: self.tags,
