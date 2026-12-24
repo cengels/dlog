@@ -27,6 +27,9 @@ if you wish to upgrade.
   makes no sense or overlaps another one, and names the entry
 - **Changed**: entries are kept sorted by their start
 - **Changed**: `dlog fill --from` can create the very first entry
+- **Changed**: a `+` starts a tag only at the start of a word, so `c++ practice` is
+  an activity and `+c++` a tag
+- **Fixed**: a colon in a tag (`+ticket:42`) was taken for the start of a project
 - **Fixed**: text with quotes, or with a backslash at its end, damaged the
   `entries` file
 - **Fixed**: if two commands changed the entries at the same time, one of the

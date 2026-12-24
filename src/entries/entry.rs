@@ -13,42 +13,29 @@ impl FromStr for EntryCore {
     type Err = Infallible;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        let mut activity = "";
-        let mut project = "";
-        let mut s = s;
-        let colon_index_opt = s.find(':');
-
-        if let Some(colon_index) = colon_index_opt {
-            activity = &s[0..colon_index];
-            s = &s[colon_index + 1..];
-        }
-
-        if let Some(plus_index) = s.find('+') {
-            if colon_index_opt.is_some() {
-                project = &s[0..plus_index];
-            } else {
-                activity = &s[0..plus_index];
-            }
-
-            return Ok(Self {
-                activity: activity.trim().to_owned(),
-                project: project.trim().to_owned(),
-                tags: s[plus_index + 1..].split('+').map(|tag| tag.trim().to_owned()).filter(|tag| !tag.is_empty()).collect()
-            });
-        }
-        
-        if colon_index_opt.is_some() {
-            project = &s[0..];
-        } else {
-            activity = &s[0..];
-        }
+        let (names, tags) = split_tags(s);
+        let mut names = names.splitn(2, ':').map(|name| name.trim().to_owned());
 
         Ok(Self {
-            activity: activity.trim().to_owned(),
-            project: project.trim().to_owned(),
-            tags: Vec::new()
+            activity: names.next().unwrap_or_default(),
+            project: names.next().unwrap_or_default(),
+            tags
         })
     }
+}
+
+/// Splits a string into the text before the first tag and the tags. A `+` starts a tag
+/// only at the start of a word, so the names of tags can contain it. Empty tags are left out.
+pub fn split_tags(string: &str) -> (&str, Vec<String>) {
+    let starts: Vec<usize> = string.match_indices('+').map(|(index, _)| index)
+        .filter(|index| string[..*index].chars().next_back().map_or(true, char::is_whitespace))
+        .collect();
+    let ends = starts.iter().skip(1).copied().chain(Some(string.len()));
+    let tags = starts.iter().zip(ends).map(|(start, end)| string[start + 1..end].trim().to_owned())
+        .filter(|tag| !tag.is_empty())
+        .collect();
+
+    (&string[..starts.first().copied().unwrap_or_else(|| string.len())], tags)
 }
 
 #[derive(Serialize, Debug, Clone, PartialEq, Eq)]
@@ -252,9 +239,9 @@ mod test {
     proptest! {
         #[test]
         fn test_syntax_words(
-            activity in words(),
-            project in proptest::option::of(words()),
-            tags in proptest::collection::vec(words(), 0..4)
+            activity in words(r"[^\s\pC:+][^\s\pC:]*"),
+            project in proptest::option::of(words(r"[^\s\pC+][^\s\pC]*")),
+            tags in proptest::collection::vec(words(r"[^\s\pC+][^\s\pC]*"), 0..4)
         ) {
             let mut input = activity.clone();
 
@@ -274,9 +261,9 @@ mod test {
         }
     }
 
-    /// Generates one to three words without any separators.
-    fn words() -> impl Strategy<Value = String> {
-        proptest::collection::vec(r"[^\s\pC:+]+", 1..4).prop_map(|words| words.join(" "))
+    /// Generates one to three words that match the given pattern.
+    fn words(pattern: &'static str) -> impl Strategy<Value = String> {
+        proptest::collection::vec(pattern, 1..4).prop_map(|words| words.join(" "))
     }
 
     fn assert_filtered(expected: bool, input: &str, string: Option<&str>, comment: Option<&str>) {

@@ -29,6 +29,18 @@ const SYNTAX_CASES: &[SyntaxCase] = &[
     ("a:b:c", "a", "b:c", &[]),
     ("meeting:10:30 call +work", "meeting", "10:30 call", &["work"]),
 
+    // A plus sign starts a tag only at the start of a word
+    ("coding +c++", "coding", "", &["c++"]),
+    ("c++ practice", "c++ practice", "", &[]),
+    ("work+remote", "work+remote", "", &[]),
+    ("c++:g++ flags +a+b c+d +e", "c++", "g++ flags", &["a+b c+d", "e"]),
+    ("coding ++", "coding", "", &["+"]),
+
+    // A colon after the start of the first tag belongs to the tag
+    ("work +ticket:42", "work", "", &["ticket:42"]),
+    ("a:b +c:d +e f", "a", "b", &["c:d", "e f"]),
+    ("a:b:c +: +d:", "a", "b:c", &[":", "d:"]),
+
     // Tags keep their order and are not deduplicated
     ("a +z +a +z", "a", "", &["z", "a", "z"]),
 
@@ -48,6 +60,7 @@ const SYNTAX_CASES_WITHOUT_ACTIVITY: &[SyntaxCase] = &[
     ("+", "", "", &[]),
     (":project", "", "project", &[]),
     ("+tag", "", "", &["tag"]),
+    ("+ticket:42", "", "", &["ticket:42"]),
     (":multi word project +multi word tag +tag", "", "multi word project", &["multi word tag", "tag"])
 ];
 
